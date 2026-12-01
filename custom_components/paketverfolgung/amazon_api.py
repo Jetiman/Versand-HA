@@ -227,6 +227,23 @@ _NEXT_STOP_RE = re.compile(
 )
 
 
+# Amazon words the same delivery promise in turns as "Ankunft Donnerstag" and
+# "Zustellung: Donnerstag" (different page variants between two polls). One
+# wording, so an unchanged parcel does not look like a new status.
+_ARRIVAL_RE = re.compile(r"^Ankunft\s*:?\s+", re.I)
+
+
+def _compose_status(status: str, additions: list[str]) -> str:
+    """Main status plus the extra lines of the tracking page, one sentence each."""
+    parts: list[str] = []
+    for part in [status, *additions]:
+        part = _ARRIVAL_RE.sub("Zustellung: ", " ".join((part or "").split()))
+        part = part.rstrip(". ")
+        if part and part not in parts:
+            parts.append(part)
+    return ". ".join(parts)
+
+
 def _stops_away(callout: str | None) -> int | None:
     """Parse Amazon's "N Stopps entfernt" / "N stops away" van countdown from
     the map callout message. Returns None when there is no live stop count."""
@@ -620,7 +637,7 @@ class AmazonApiClient:
         if callout and callout not in additions:
             additions.append(callout)
         if additions:
-            status = ". ".join([part for part in [status, *additions] if part])
+            status = _compose_status(status, additions)
 
         # Live "N Stopps entfernt" countdown Amazon shows once the parcel is
         # on the delivery van. Kept as a number so the coordinator can poll
