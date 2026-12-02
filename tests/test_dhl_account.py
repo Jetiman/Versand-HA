@@ -932,3 +932,22 @@ def test_van_position_is_not_stored_for_vanished_shipments():
     gone: dict = {}
     coord._keep_vanished(gone)
     assert "vehicle" not in gone["A"]
+
+
+# --- "aktualisieren" button --------------------------------------------------
+def test_refresh_button_polls_its_entry():
+    importlib.import_module("homeassistant.components.button").ButtonEntity = _Plain
+    button = importlib.import_module(f"{PKG}.button")
+
+    calls = []
+
+    class _Coord:
+        async def async_request_refresh(self):
+            calls.append("refresh")
+
+    entry = types.SimpleNamespace(entry_id="E1", title="Amazon")
+    entity = button.RefreshButton(_Coord(), entry)
+    assert entity._attr_unique_id == "E1_refresh"
+    assert entity._attr_name == "Amazon aktualisieren"
+    run(entity.async_press())
+    assert calls == ["refresh"]

@@ -644,6 +644,14 @@ class AmazonApiClient:
         # faster while it's ticking down (and status-only changes to it don't
         # fire a notification).
         stops_away = _stops_away(map_tracking.get("calloutMessage"))
+        _LOGGER.debug(
+            "Amazon tracking page: shortStatus=%r callout=%r mapTracking=%s stops=%s",
+            (state.get("detailedState") or {}).get("shortStatus")
+            or state.get("shortStatus"),
+            map_tracking.get("calloutMessage"),
+            "yes" if map_tracking else "no",
+            stops_away,
+        )
 
         tracking_tag = (
             soup.select_one(".pt-delivery-card-trackingId")

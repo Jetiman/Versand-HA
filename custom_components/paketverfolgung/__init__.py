@@ -76,7 +76,7 @@ from .coordinator import (
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = ["sensor"]
+PLATFORMS = ["sensor", "button"]
 
 _STATIC_PATH_KEY = "_static_path_registered"
 

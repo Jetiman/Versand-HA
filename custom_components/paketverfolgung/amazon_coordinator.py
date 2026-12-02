@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -80,6 +80,33 @@ def _group_from_status(status: str, short_status: str | None = None) -> str:
     return GROUP_REGISTERED
 
 
+# Once a parcel showed a live stop countdown it stays on the "last stretch"
+# until it is delivered: Amazon drops the countdown now and then ("Du bist
+# der nächste Halt" -> "In Zustellung") although the van is still on its way.
+# Without a new countdown for this long it falls back to normal polling.
+FINAL_STRETCH_HOLD = timedelta(hours=2)
+
+
+def update_final_stretch(
+    seen: dict[str, datetime], items: list[dict], now: datetime
+) -> dict[str, datetime]:
+    """Last time each parcel (by carrier tracking number) showed a stop count.
+
+    Delivered parcels, parcels Amazon no longer lists and parcels without a
+    countdown for FINAL_STRETCH_HOLD drop out.
+    """
+    current: dict[str, datetime] = {}
+    for item in items:
+        code = str(item.get("tracking_id") or "").strip().upper()
+        if not code or item.get("delivered"):
+            continue
+        if item.get("stops_away") is not None:
+            current[code] = now
+        elif code in seen and now - seen[code] <= FINAL_STRETCH_HOLD:
+            current[code] = seen[code]
+    return current
+
+
 def normalize_amazon_shipment(raw: dict) -> dict:
     """Map one Amazon order/tracking result to the shared shipment shape."""
     # ``id`` is the stable key (the Amazon order number); ``tracking_id`` is
@@ -139,6 +166,8 @@ class AmazonAccountDataUpdateCoordinator(_BaseCoordinator):
         self.entry = entry
         self._keys_store = Store(hass, 1, f"{DOMAIN}.amazon_keys.{entry.entry_id}")
         self._package_keys: dict[str, str] | None = None
+        # Carrier tracking number -> last time it showed a stop countdown.
+        self._final_stretch: dict[str, datetime] = {}
 
     async def _bind_package_keys(self, shipments: list[dict]) -> None:
         """Give every package a sensor key that stays with that package.
@@ -179,7 +208,7 @@ class AmazonAccountDataUpdateCoordinator(_BaseCoordinator):
         self._mark_polled()
         await self._load_archive()
         store = self.entry.data.get(CONF_AMAZON_COOKIES)
-        client = AmazonTrackingApiClient()
+        client = AmazonTrackingApiClient(final_stretch=set(self._final_stretch))
         if not load_cookie_store(client, store):
             await client.close()
             raise ConfigEntryAuthFailed("Amazon login required")
@@ -228,18 +257,25 @@ class AmazonAccountDataUpdateCoordinator(_BaseCoordinator):
         return result
 
     def _tune_interval(self, result: dict[str, dict]) -> None:
-        """Poll once a minute while a parcel is on the van with a live
-        "N Stopps entfernt" countdown, otherwise use the configured interval."""
+        """Poll once a minute while a parcel is on the last stretch (a live
+        "N Stopps entfernt" countdown, kept until delivery - see
+        FINAL_STRETCH_HOLD), otherwise use the configured interval."""
         base = timedelta(
             minutes=self.entry.options.get(
                 CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL_MINUTES
             )
         )
-        live = any(
-            item.get("stops_away") is not None and not item.get("delivered")
-            for item in result.values()
+        self._final_stretch = update_final_stretch(
+            self._final_stretch,
+            [i for i in result.values() if not i.get("vanished")],
+            datetime.now(timezone.utc),
         )
+        live = bool(self._final_stretch)
         wanted = min(AMAZON_STOPS_UPDATE_INTERVAL, base) if live else base
+        _LOGGER.debug(
+            "Paketverfolgung (Amazon): last stretch=%s interval=%s",
+            sorted(self._final_stretch) or "-",
+            wanted,
+        )
         if self.update_interval != wanted:
-            _LOGGER.debug("Paketverfolgung (Amazon): update interval -> %s", wanted)
             self.update_interval = wanted

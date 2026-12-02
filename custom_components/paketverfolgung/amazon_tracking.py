@@ -430,12 +430,20 @@ _CSRF_RE = re.compile(r"csrfToken\s*[=:]\s*[\"']([^\"']{8,4096})[\"']")
 _SESSION_ID_RE = re.compile(r"\d{3}-\d{7}-\d{7}")
 
 
-def vehicle_wanted(shipment: dict[str, Any]) -> bool:
-    """A live countdown on an Amazon van: worth asking for its position."""
+def vehicle_wanted(
+    shipment: dict[str, Any], final_stretch: set[str] | frozenset[str] = frozenset()
+) -> bool:
+    """A live countdown on an Amazon van: worth asking for its position.
+
+    ``final_stretch`` holds parcels that already had a countdown: they keep
+    being asked while Amazon leaves the count out for a moment.
+    """
     stops = shipment.get("stops_away")
     tracking_id = str(shipment.get("tracking_id") or "")
     carrier = str(shipment.get("carrier") or "").strip().casefold()
-    if type(stops) is not int or not 0 <= stops <= VEHICLE_MAX_STOPS:
+    if stops is None and tracking_id.upper() in final_stretch:
+        pass
+    elif type(stops) is not int or not 0 <= stops <= VEHICLE_MAX_STOPS:
         return False
     if not re.fullmatch(r"[A-Z0-9-]{6,64}", tracking_id, re.I):
         return False
@@ -535,16 +543,33 @@ class AmazonTrackingApiClient(AmazonApiClient):
     and the timeline parse (no second request per shipment).
     """
 
+    def __init__(
+        self,
+        cookies: dict[str, str] | None = None,
+        final_stretch: set[str] | None = None,
+    ) -> None:
+        super().__init__(cookies)
+        self._final_stretch = frozenset(final_stretch or ())
+
     async def _fetch_tracking_page(self, url: str, desc: str) -> dict[str, Any] | None:
         html, final_url = await self._load_tracking_html(url)
         shipment = self._parse_tracking_page(html, final_url, desc)
         if not shipment:
             return None
         shipment["events"] = parse_amazon_events(html)
-        if vehicle_wanted(shipment):
+        wanted = vehicle_wanted(shipment, self._final_stretch)
+        if wanted:
             shipment["vehicle"] = await self._fetch_vehicle(
                 html, final_url, shipment["tracking_id"]
             )
+        _LOGGER.debug(
+            "Amazon: %s status=%r stops=%s position requested=%s found=%s",
+            shipment.get("tracking_id"),
+            shipment.get("status"),
+            shipment.get("stops_away"),
+            wanted,
+            bool(shipment.get("vehicle")),
+        )
         _LOGGER.debug(
             "Amazon: parsed %d tracking event(s) for %s",
             len(shipment["events"]),
@@ -598,4 +623,13 @@ class AmazonTrackingApiClient(AmazonApiClient):
                 "Amazon: map request for %s failed (%s)", tracking_id, type(err).__name__
             )
             return None
-        return parse_vehicle_position(data, tracking_id, datetime.now(timezone.utc))
+        position = parse_vehicle_position(data, tracking_id, datetime.now(timezone.utc))
+        if position is None:
+            details = data.get("packageLocationDetails") if isinstance(data, dict) else None
+            _LOGGER.debug(
+                "Amazon: no usable van position for %s (success=%s state=%s)",
+                tracking_id,
+                data.get("success") if isinstance(data, dict) else None,
+                details.get("trackingObjectState") if isinstance(details, dict) else None,
+            )
+        return position

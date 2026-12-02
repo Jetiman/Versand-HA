@@ -109,6 +109,10 @@ Beitrag von [@dominikramachers](https://github.com/dominikramachers) ([#5](https
 
 Konzept aus [#3](https://github.com/Jetiman/Versand-HA/pull/3) von [@SniperWCW](https://github.com/SniperWCW).
 
+**Letzte Stopps:** Sobald Amazon für eine Sendung „N Stopps entfernt“ oder „Du bist der nächste Halt“ meldet, wird jede Minute abgefragt und (bei Amazon-eigenen Lieferwagen) die Position des Lieferwagens geholt. Das bleibt so bis zur Zustellung, auch wenn Amazon die Stoppzahl zwischendurch weglässt; kommt 2 Stunden lang keine neue Stoppzahl, gilt wieder das normale Intervall.
+
+**Fehlersuche:** Auf der Integrationsseite „Debug-Protokollierung aktivieren“ einschalten. Dann steht pro Amazon-Sendung im Log, was Amazon geliefert hat (`shortStatus`, Kartenhinweis, ob eine Karte vorhanden ist), die erkannte Stoppzahl, das gewählte Abfrageintervall und ob die Position abgefragt und gefunden wurde. Koordinaten und Zugangsdaten werden nicht protokolliert. Beim Ausschalten bietet Home Assistant die Logdatei zum Herunterladen an.
+
 ## Was wird angezeigt?
 
 Pro Sendung ein Sensor mit:
@@ -124,6 +128,8 @@ Zusätzlich zwei **anbieterübergreifende** Sammel-Sensoren:
 
 - **„In Zustellung“** (`sensor.heute_in_zustellung`): Zustand ist die Gesamtzahl der Sendungen, die gerade im Zustellfahrzeug sind; Attribut `shipments` enthält die Liste (inkl. Anbieter), `next_update` den nächsten Abfragezeitpunkt.
 - **„Nächste Aktualisierung“** (`sensor.nachste_aktualisierung`, Diagnose): Zeitstempel der nächsten Abfrage – HA zeigt das automatisch als „in X Minuten“.
+
+Dazu je Eintrag (Sendungsnummern, DHL-, DPD-, Hermes-, Amazon-, Picnic-Konto) ein **Button „… aktualisieren“** (z. B. `button.amazon_aktualisieren`): fragt den Anbieter sofort ab, statt auf die nächste Runde zu warten – praktisch für eigene Dashboards. Es gelten dieselben Grenzen wie bei „Jetzt aktualisieren“ in der Oberfläche (bei UPS z. B. das Abfragekontingent).
 
 ## Benachrichtigungen
 
