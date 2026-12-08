@@ -333,6 +333,51 @@ def _normalize_carrier(raw: str, page_text: str) -> str:
     return cleaned
 
 
+def _package_ref(final_url: str, state: dict[str, Any]) -> str:
+    """Amazon's own reference for one package of an order, or "".
+
+    Present before a carrier tracking number exists, so a package that is not
+    shipped yet can be told apart from the other packages of its order and
+    keep its entity once the tracking number arrives.
+    """
+    shipment = _query_value(final_url, "shipmentId")
+    if shipment:
+        index = _query_value(final_url, "packageIndex") or "0"
+        return f"{shipment}:{index}"
+    item = _query_value(final_url, "itemId")
+    if not item:
+        items = state.get("itemIds") or state.get("itemId")
+        if isinstance(items, list):
+            items = ",".join(sorted(str(i) for i in items if i))
+        item = str(items or "")
+    return f"item:{item}" if item else ""
+
+
+def _package_products(soup) -> str:
+    """Names of the items in this one package, from its own tracking page.
+
+    The order card only names the order's first item, which is wrong for the
+    other packages of a split order.
+    """
+    box = soup.select_one("#ordersInPackage-container")
+    if box is not None:
+        images = box.select("img[alt]")
+    else:
+        # Product images elsewhere on the page, but not the recommendation
+        # carousels Amazon puts below the tracking details.
+        images = [
+            img
+            for img in soup.select("img.asin-image[alt]")
+            if img.find_parent(class_="a-carousel") is None
+        ]
+    names: list[str] = []
+    for img in images:
+        name = " ".join(str(img.get("alt") or "").split())
+        if name and name not in names:
+            names.append(name)
+    return ", ".join(names)
+
+
 class AmazonApiClient:
     """Small isolated Amazon.de web client with its own cookie jar."""
 
@@ -496,11 +541,18 @@ class AmazonApiClient:
                 desc = " ".join(desc_tag.stripped_strings) if desc_tag else ""
 
                 made_any = False
+                packages: set[str] = set()
                 for index, url in enumerate(_tracking_links_in(card)):
                     handled_urls.add(url)
                     shipment = await self._fetch_tracking_page(url, desc)
                     if not shipment:
                         continue
+                    package = shipment.get("tracking_id") or shipment.get(
+                        "package_ref"
+                    )
+                    if package in packages:
+                        continue
+                    packages.add(package)
                     base = order_id or shipment.get("order_id") or shipment.get(
                         "tracking_id"
                     )
@@ -671,14 +723,17 @@ class AmazonApiClient:
             if match:
                 tracking_id = match.group(1)
 
-        # Do not create entities from Amazon's internal shipment/package IDs. Those
-        # are order placeholders, not actual trackable parcels. We deliberately do
-        # not require a DE prefix because other carriers may use different formats.
-        if not tracking_id:
+        # A package without a carrier tracking number (not shipped yet) is
+        # kept when Amazon names it on its own page (shipmentId / itemId):
+        # other packages of the same order may already be on their way, so
+        # the order-level placeholder would not show it.
+        package_ref = _package_ref(final_url, state)
+        if not tracking_id and not package_ref:
             return None
 
         order_id = _query_value(final_url, "orderId", "orderID", "order")
-        shipment_id = tracking_id
+        shipment_id = tracking_id or package_ref
+        products = _package_products(soup)
 
         carrier_tag = (
             soup.select_one(".carrierRelatedInfo-mfn-providerTitle")
@@ -711,9 +766,10 @@ class AmazonApiClient:
         return {
             "id": shipment_id,
             "provider": "amazon",
-            "name": desc or order_id or f"Amazon {shipment_id}",
+            "name": products or desc or order_id or f"Amazon {shipment_id}",
             "status": unescape(status).strip(),
-            "tracking_id": tracking_id,
+            "tracking_id": tracking_id or None,
+            "package_ref": package_ref or None,
             "order_id": order_id or None,
             "carrier": carrier or None,
             "tracking_url": final_url,

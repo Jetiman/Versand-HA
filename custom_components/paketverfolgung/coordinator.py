@@ -341,6 +341,10 @@ class _BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
     """Adds "when is the next poll" bookkeeping for the panel countdown."""
 
     last_poll: datetime | None = None
+    # End of the last poll that really reached the provider (not one that
+    # served the previous data through a temporary error).
+    last_success: datetime | None = None
+    _served_stale = False
     entry: ConfigEntry
     # Account providers set this: shipments that vanish from the provider's
     # data can then be kept in the archive (option ``keep_vanished``). Typed-in
@@ -364,9 +368,13 @@ class _BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         self._known_store: Store | None = None
 
     async def _async_update_data(self) -> dict[str, dict]:
+        self._served_stale = False
         try:
             async with asyncio.timeout(POLL_WATCHDOG_SECONDS) as watchdog:
-                return await self._poll()
+                result = await self._poll()
+            if not self._served_stale:
+                self.last_success = dt_util.utcnow()
+            return result
         except TimeoutError as err:
             if not watchdog.expired():
                 raise
@@ -1256,6 +1264,7 @@ class DpdAccountDataUpdateCoordinator(_BaseCoordinator):
         only a first poll without anything to show still fails.
         """
         if self.data:
+            self._served_stale = True
             _LOGGER.warning(
                 "Paketverfolgung: %s, verwende zuletzt bekannte DPD-Sendungen: %s",
                 msg,

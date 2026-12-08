@@ -101,7 +101,7 @@ Beitrag von [@dominikramachers](https://github.com/dominikramachers) ([#5](https
 
 ## Amazon.de-Konto (optional)
 
-„Eintrag hinzufügen“ → **„Amazon.de-Konto“** → mit E-Mail und Passwort anmelden (bei aktivierter 2FA folgt ein Schritt für den Einmalcode). Danach werden bei jeder Aktualisierung deine **aktuellen Amazon-Bestellungen** ausgelesen – von „bestellt“ über „versandt“ bis „zugestellt“, mit Status, Trackingnummer, **tatsächlichem Zusteller** (z. B. „Versendet mit DHL“) und dem Amazon-Sendungsverlauf. Jede Sendung wird über die **Amazon-Bestellnummer** identifiziert und bleibt so von der Bestellung bis zur Zustellung dieselbe Entität (`sensor.amazon_<bestellnummer>`).
+„Eintrag hinzufügen“ → **„Amazon.de-Konto“** → mit E-Mail und Passwort anmelden (bei aktivierter 2FA folgt ein Schritt für den Einmalcode). Danach werden bei jeder Aktualisierung deine **aktuellen Amazon-Bestellungen** ausgelesen – von „bestellt“ über „versandt“ bis „zugestellt“, mit Status, Trackingnummer, **tatsächlichem Zusteller** (z. B. „Versendet mit DHL“) und dem Amazon-Sendungsverlauf. Jede Sendung wird über die **Amazon-Bestellnummer** identifiziert und bleibt so von der Bestellung bis zur Zustellung dieselbe Entität (`sensor.amazon_<bestellnummer>`). Teilt Amazon eine Bestellung auf mehrere Pakete auf, bekommt jedes Paket eine eigene Entität (`sensor.amazon_<bestellnummer>_2` usw.) mit den Artikeln aus seiner eigenen Sendungsseite, auch ein Paket, das noch keine Trackingnummer hat; es behält seine Entität, wenn die Trackingnummer kommt.
 
 > ⚠️ **Sicherheitshinweis:** Es wird zwar **kein Passwort** gespeichert, aber die **Amazon-Sitzung (Cookies)** – im Klartext im Config-Entry und damit auch in Backups. Diese Sitzung erlaubt vollen Zugriff auf dein Amazon-Konto (Bestellungen, Adressen, Zahlungsmittel). Nur einrichten, wenn dir das bewusst ist.
 
@@ -129,7 +129,7 @@ Zusätzlich zwei **anbieterübergreifende** Sammel-Sensoren:
 - **„In Zustellung“** (`sensor.heute_in_zustellung`): Zustand ist die Gesamtzahl der Sendungen, die gerade im Zustellfahrzeug sind; Attribut `shipments` enthält die Liste (inkl. Anbieter), `next_update` den nächsten Abfragezeitpunkt.
 - **„Nächste Aktualisierung“** (`sensor.nachste_aktualisierung`, Diagnose): Zeitstempel der nächsten Abfrage – HA zeigt das automatisch als „in X Minuten“.
 
-Dazu je Eintrag (Sendungsnummern, DHL-, DPD-, Hermes-, Amazon-, Picnic-Konto) ein **Button „… aktualisieren“** (z. B. `button.amazon_aktualisieren`): fragt den Anbieter sofort ab, statt auf die nächste Runde zu warten – praktisch für eigene Dashboards. Es gelten dieselben Grenzen wie bei „Jetzt aktualisieren“ in der Oberfläche (bei UPS z. B. das Abfragekontingent).
+Dazu je Eintrag (Sendungsnummern, DHL-, DPD-, Hermes-, Amazon-, Picnic-Konto) ein **Button „… aktualisieren“** (z. B. `button.amazon_aktualisieren`): fragt den Anbieter sofort ab, statt auf die nächste Runde zu warten – praktisch für eigene Dashboards. Es gelten dieselben Grenzen wie bei „Jetzt aktualisieren“ in der Oberfläche (bei UPS z. B. das Abfragekontingent). Daneben zeigt je Eintrag der Sensor **„… letzte Aktualisierung“** (z. B. `sensor.amazon_letzte_aktualisierung`, Diagnose) den Zeitpunkt der letzten erfolgreichen Abfrage, ob automatisch oder per Button, auch wenn sich keine Sendung geändert hat. Ein fehlgeschlagener Abruf ändert ihn nicht.
 
 ## Benachrichtigungen
 

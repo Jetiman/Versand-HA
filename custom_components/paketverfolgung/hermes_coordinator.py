@@ -122,6 +122,7 @@ class HermesAccountDataUpdateCoordinator(_BaseCoordinator):
         very first poll, without anything to show, still fails.
         """
         if self.data:
+            self._served_stale = True
             _LOGGER.warning(
                 "Paketverfolgung: %s, verwende zuletzt bekannte Hermes-Sendungen: %s",
                 msg,

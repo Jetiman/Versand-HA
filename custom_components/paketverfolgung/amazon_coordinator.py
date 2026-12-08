@@ -107,6 +107,43 @@ def update_final_stretch(
     return current
 
 
+def bind_package_keys(keys: dict[str, str], shipments: list[dict]) -> bool:
+    """Set each shipment's ``id`` to the key stored for its package.
+
+    ``keys`` maps "<order>|<tracking number>" and "<order>|ref:<Amazon
+    package reference>" to a key; both names of one package point to the same
+    key, so a package keeps its entity when its tracking number arrives.
+    Returns True when ``keys`` changed.
+    """
+    used = set(keys.values())
+    changed = False
+    for raw in shipments:
+        order = str(raw.get("order_id") or "").strip()
+        if not order:
+            continue
+        idents = []
+        tracking = str(raw.get("tracking_id") or "").strip()
+        if tracking:
+            idents.append(f"{order}|{tracking}")
+        ref = str(raw.get("package_ref") or "").strip()
+        if ref:
+            idents.append(f"{order}|ref:{ref}")
+        if not idents:
+            continue
+        key = next((keys[i] for i in idents if i in keys), None)
+        if key is None:
+            key, n = order, 2
+            while key in used:
+                key, n = f"{order}_{n}", n + 1
+            used.add(key)
+        for ident in idents:
+            if keys.get(ident) != key:
+                keys[ident] = key
+                changed = True
+        raw["id"] = key
+    return changed
+
+
 def normalize_amazon_shipment(raw: dict) -> dict:
     """Map one Amazon order/tracking result to the shared shipment shape."""
     # ``id`` is the stable key (the Amazon order number); ``tracking_id`` is
@@ -176,33 +213,16 @@ class AmazonAccountDataUpdateCoordinator(_BaseCoordinator):
         client names packages by their position, so two packages of one
         order kept swapping keys - and every swap that landed a "delivered"
         status on a key sent a delivery notification. A package is now
-        identified by (order, carrier tracking number); its key is chosen
+        identified by (order, carrier tracking number) and, before it has
+        one, by (order, Amazon's own package reference); its key is chosen
         once (the order number for the first package of an order,
         "<order>_<n>" for later ones) and stored.
         """
         if self._package_keys is None:
             stored = await self._keys_store.async_load() or {}
             self._package_keys = {str(k): str(v) for k, v in stored.items()}
-        keys = self._package_keys
-        used = set(keys.values())
-        changed = False
-        for raw in shipments:
-            order = str(raw.get("order_id") or "").strip()
-            tracking = str(raw.get("tracking_id") or "").strip()
-            if not order or not tracking:
-                continue
-            ident = f"{order}|{tracking}"
-            key = keys.get(ident)
-            if key is None:
-                key, n = order, 2
-                while key in used:
-                    key, n = f"{order}_{n}", n + 1
-                keys[ident] = key
-                used.add(key)
-                changed = True
-            raw["id"] = key
-        if changed:
-            await self._keys_store.async_save(keys)
+        if bind_package_keys(self._package_keys, shipments):
+            await self._keys_store.async_save(self._package_keys)
 
     async def _poll(self) -> dict[str, dict]:
         self._mark_polled()

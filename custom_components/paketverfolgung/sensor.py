@@ -69,7 +69,12 @@ _CANONICAL_UIDS = {_DELIVERY_TODAY_UID, _NEXT_REFRESH_UID}
 # incomplete order list) must not cost anyone their entities.
 STALE_ENTITY_GRACE = timedelta(hours=3)
 # unique-id suffixes of this entry's sensors that are not shipments
-_NON_SHIPMENT_IDS = {"dhl_account_status", "out_for_delivery_today", "next_refresh"}
+_NON_SHIPMENT_IDS = {
+    "dhl_account_status",
+    "out_for_delivery_today",
+    "next_refresh",
+    "last_refresh",
+}
 
 
 def _cleanup_singletons(hass: HomeAssistant, owner_id: str) -> None:
@@ -129,6 +134,8 @@ def _migrate_amazon_entity_ids(hass: HomeAssistant, entry_id: str, coordinator) 
         if not entity.unique_id.startswith(prefix):
             continue
         item_id = entity.unique_id[len(prefix):]
+        if item_id in _NON_SHIPMENT_IDS:
+            continue
         if item_id in live:
             desired = _amazon_entity_id(item_id)
             if entity.entity_id != desired and registry.async_get(desired) is None:
@@ -178,6 +185,7 @@ async def async_setup_entry(
     if isinstance(coordinator, AmazonAccountDataUpdateCoordinator):
         _migrate_amazon_entity_ids(hass, entry.entry_id, coordinator)
     _setup_dynamic_entities(entry, coordinator, async_add_entities)
+    async_add_entities([LastRefreshSensor(coordinator, entry)])
 
     # Diagnostic read-out of the DHL-account auto-discovery - only where it
     # is in use (a "DHL-Konto" entry, or the number list with the switch on).
@@ -371,6 +379,32 @@ class ShipmentSensor(CoordinatorEntity, SensorEntity):
             "vehicle": s.get("vehicle"),
             "events": s.get("events", []),
         }
+
+
+class LastRefreshSensor(CoordinatorEntity, SensorEntity):
+    """When this entry last fetched its data from the provider successfully.
+
+    Moves with every successful poll (scheduled or via the refresh button),
+    also when no shipment changed; a poll that failed or only served the
+    previous data through a temporary error leaves it where it was.
+    """
+
+    _attr_icon = "mdi:update"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_last_refresh"
+        self._attr_name = f"{entry.title} letzte Aktualisierung"
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def native_value(self) -> datetime | None:
+        return getattr(self.coordinator, "last_success", None)
 
 
 class DhlAccountStatusSensor(CoordinatorEntity, SensorEntity):
