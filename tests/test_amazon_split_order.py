@@ -191,3 +191,46 @@ def test_recommendations_are_not_taken_as_the_product():
     page = _tracking_page(["T-Shirt weiß"], "Ankunft morgen", "DE111222333", in_package=False)
     shipment = api.AmazonApiClient._parse_tracking_page(None, page, _url("Gw", "i2"), "")
     assert shipment["name"] == "T-Shirt weiß"
+
+
+def _promise_card_page(products, tracking="DE111222333"):
+    state = {"promise": {"promiseMessage": "Ankunft morgen"}}
+    imgs = "".join(
+        f'<a href="/dp/{p}"><img class="asin-image" alt="{p}"></a>'
+        if p.isalnum() and p.isupper()
+        else f'<img class="asin-image" alt="{p}">'
+        for p in products
+    )
+    return f"""<html><body>
+    <script type="a-state" data-a-state='{{"key":"page-state"}}'>{json.dumps(state)}</script>
+    <div class="pt-delivery-card-trackingId">Trackingnummer {tracking}</div>
+    <div id="ordersInPackage-container"></div>
+    <div id="promise-card-asin-image-carousel" class="a-carousel">{imgs}</div>
+    <div class="a-carousel"><img class="asin-image" alt="Empfehlung"></div>
+    </body></html>"""
+
+
+def test_empty_package_box_falls_back_to_the_promise_card():
+    page = _promise_card_page(["T-Shirt schwarz"])
+    shipment = api.AmazonApiClient._parse_tracking_page(None, page, _url("Gb", "i1"), "")
+    assert shipment["name"] == "T-Shirt schwarz"
+
+
+def test_raw_asin_label_is_not_a_product_name():
+    page = _promise_card_page(["B0ABCDEF12", "T-Shirt schwarz"])
+    shipment = api.AmazonApiClient._parse_tracking_page(None, page, _url("Gb", "i1"), "")
+    assert shipment["name"] == "T-Shirt schwarz"
+
+
+def test_split_order_never_borrows_the_card_title():
+    links = [_url("Gb", "i1"), _url("Gw", "i2")]
+    card = "".join(f'<a href="{u}">Lieferung verfolgen</a>' for u in links)
+    orders = f"""<html><body><div class="order-card js-order-card" data-order-id="{ORDER}">
+    <a class="yohtmlc-product-title">T-Shirt blau</a>{card}</div></body></html>"""
+    pages = {
+        api.AMAZON_ORDERS_URL: orders,
+        links[0]: _promise_card_page(["T-Shirt schwarz"], "DE100000001"),
+        links[1]: _tracking_page([], "Ankunft morgen", "DE100000002"),
+    }
+    names = sorted(s["name"] for s in _fetch(pages))
+    assert names == sorted(["T-Shirt schwarz", ORDER])

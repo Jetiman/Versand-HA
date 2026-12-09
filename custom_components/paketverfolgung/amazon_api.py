@@ -359,23 +359,48 @@ def _package_products(soup) -> str:
     The order card only names the order's first item, which is wrong for the
     other packages of a split order.
     """
+    def image_names(images) -> list[str]:
+        names: list[str] = []
+        for img in images:
+            name = " ".join(str(img.get("alt") or "").split())
+            # The promise carousel may use a raw ASIN as an image label
+            # while the title is unavailable. It is not a product name.
+            if re.fullmatch(r"[A-Z0-9]{10}", name):
+                link = img.find_parent("a", href=True)
+                if link and re.search(
+                    r"/(?:dp|gp/product)/" + re.escape(name) + r"(?:[/?#]|$)",
+                    str(link["href"]),
+                    flags=re.I,
+                ):
+                    continue
+            if name and name not in names:
+                names.append(name)
+        return names
+
     box = soup.select_one("#ordersInPackage-container")
     if box is not None:
-        images = box.select("img[alt]")
-    else:
-        # Product images elsewhere on the page, but not the recommendation
-        # carousels Amazon puts below the tracking details.
-        images = [
+        names = image_names(box.select("img[alt]"))
+        if names:
+            return ", ".join(names)
+
+    # Single-item tracking pages can have an empty package container.
+    # Their package-specific product images are in the promise card, not
+    # the recommendation carousels below the tracking details.
+    names = image_names(
+        soup.select("#promise-card-asin-image-carousel img.asin-image[alt]")
+    )
+    if names:
+        return ", ".join(names)
+
+    if box is None:
+        # Keep the existing fallback for other layouts without a package
+        # container, but never collect images from recommendation carousels.
+        return ", ".join(image_names(
             img
             for img in soup.select("img.asin-image[alt]")
             if img.find_parent(class_="a-carousel") is None
-        ]
-    names: list[str] = []
-    for img in images:
-        name = " ".join(str(img.get("alt") or "").split())
-        if name and name not in names:
-            names.append(name)
-    return ", ".join(names)
+        ))
+    return ""
 
 
 class AmazonApiClient:
@@ -542,9 +567,13 @@ class AmazonApiClient:
 
                 made_any = False
                 packages: set[str] = set()
-                for index, url in enumerate(_tracking_links_in(card)):
+                tracking_links = _tracking_links_in(card)
+                # The order-level title is not a safe fallback for a split
+                # order: it can belong to a different package.
+                package_desc = desc if len(tracking_links) == 1 else ""
+                for index, url in enumerate(tracking_links):
                     handled_urls.add(url)
-                    shipment = await self._fetch_tracking_page(url, desc)
+                    shipment = await self._fetch_tracking_page(url, package_desc)
                     if not shipment:
                         continue
                     package = shipment.get("tracking_id") or shipment.get(
