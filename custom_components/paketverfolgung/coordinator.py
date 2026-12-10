@@ -105,8 +105,20 @@ def _looks_like_ups(number: str) -> bool:
     return bool(_UPS_NUMBER_RE.match(number.strip().upper()))
 
 
+# Delivery time window ("heute 15:15 - 17:15"): Amazon shifts it by a quarter
+# of an hour back and forth while the van is out. The day stays part of the
+# status, so "heute" -> "morgen" is still a change.
+_TIME_WINDOW_RE = re.compile(
+    r"\b\d{1,2}[:.]\d{2}\s*(?:Uhr\s*)?(?:-|–|bis)\s*\d{1,2}[:.]\d{2}(?:\s*Uhr)?",
+    re.I,
+)
+
+
 def _stable_status(status: str | None) -> str:
-    return _VOLATILE_STATUS_RE.sub("", status or "").strip(" .,")
+    """Status text without the parts that change without news (stop count,
+    exact time window), to decide whether a change is worth a notification."""
+    text = _VOLATILE_STATUS_RE.sub("", status or "")
+    return _TIME_WINDOW_RE.sub("<Zeitfenster>", text).strip(" .,")
 
 
 def _short_name(name: str, limit: int = 42) -> str:

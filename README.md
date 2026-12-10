@@ -139,7 +139,7 @@ Darunter zwei unabhängige Schalter, die sich nicht gegenseitig beeinflussen: **
 
 Zusätzlich wird das Event **`paketverfolgung_notification`** ausgelöst (Daten: `action` = `detected`/`changed`, `tracking_id`, `name`, `carrier`, `delivery_carrier`, `status`, `previous_status`, `group`, `delivered`, `tracking_url`) – falls du die Nachricht lieber selbst per Automation formatieren willst.
 
-Die Einstellung gilt **global** (für alle Einträge) und wird über den Dienst `paketverfolgung.set_notifications` gesetzt. Der erste Abruf nach dem Aktivieren löst nichts aus (nur Bestandsaufnahme). Archivierte Sendungen und „In Prüfung“ benachrichtigen nicht.
+Die Einstellung gilt **global** (für alle Einträge) und wird über den Dienst `paketverfolgung.set_notifications` gesetzt. Der erste Abruf nach dem Aktivieren löst nichts aus (nur Bestandsaufnahme). Archivierte Sendungen und „In Prüfung“ benachrichtigen nicht. Ändert sich nur die Zahl der Stopps oder die Uhrzeit des Lieferfensters (z. B. „heute 15:15 - 17:15“ → „heute 15:30 - 17:30“), gibt es keine neue Nachricht; ein anderer Tag oder ein neuer Status schon.
 
 ## Oberfläche („Paketverfolgung“ in der Seitenleiste)
 
