@@ -21,3 +21,23 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install pytest aiohttp "beautifulsoup4>=4.13.3" voluptuous
+      - run: python -m pytest -q tests
+
+  tests-home-assistant:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -r tests_ha/requirements.txt
+      - run: python -m pytest -q tests_ha -c tests_ha/pytest.ini
