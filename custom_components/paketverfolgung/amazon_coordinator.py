@@ -1,7 +1,9 @@
 """Amazon account coordinator for Paketverfolgung."""
 from __future__ import annotations
 
+import copy
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 from homeassistant.config_entries import ConfigEntry
@@ -25,7 +27,7 @@ from .const import (
     GROUP_REGISTERED,
     GROUP_TRANSIT,
 )
-from .coordinator import _BaseCoordinator
+from .coordinator import ARCHIVED_RECHECK, _BaseCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,24 +45,46 @@ _FINISHED_MARKERS = (
 )
 
 
+# "zugestellt" alone does not mean delivered: "wird heute zugestellt", "konnte
+# nicht zugestellt werden". Checked sentence by sentence.
+_DELIVERY_FAILED_RE = re.compile(
+    r"nicht\b[^.]*\b(?:zugestellt|möglich|erfolgreich)|zustellversuch|unzustellbar"
+    r"|undeliverable|\bnot (?:be )?delivered|delivery (?:attempt|failed)"
+)
+_DELIVERY_AHEAD_RE = re.compile(
+    r"\b(?:wird|werden|soll|voraussichtlich)\b|zugestellt bis|\b(?:will|to) be delivered"
+)
+_DELIVERED_RE = re.compile(r"zugestellt|\bdelivered\b")
+_OUT_FOR_DELIVERY_RE = re.compile(
+    r"in zustellung|wird (?:heute )?zugestellt|out for delivery"
+    r"|unterwegs zur zustellung"
+)
+
+
 def _group_from_status(status: str, short_status: str | None = None) -> str:
-    text = f"{short_status or ''} {status or ''}".lower()
-    if any(marker in text for marker in ("zugestellt", "delivered")):
+    """Phase of a parcel, from Amazon's own code if it sends one.
+
+    Seen on real parcels: ORDER_PLACED, IN_TRANSIT, OUT_FOR_DELIVERY and
+    DELIVERED. The text decides for everything else.
+    """
+    code = str(short_status or "").strip().upper()
+    text = str(status or "").lower()
+    if code == "DELIVERED":
         return GROUP_DELIVERED
     if any(marker in text for marker in _FINISHED_MARKERS):
         return GROUP_DELIVERED
-    if any(
-        marker in text
-        for marker in (
-            "in zustellung",
-            "wird heute zugestellt",
-            "heute zugestellt",
-            "out for delivery",
-            "unterwegs zur zustellung",
-        )
-    ):
+    if _DELIVERY_FAILED_RE.search(text):
+        return GROUP_TRANSIT
+    if code == "OUT_FOR_DELIVERY":
         return GROUP_OUT_FOR_DELIVERY
     if any(
+        _DELIVERED_RE.search(sentence) and not _DELIVERY_AHEAD_RE.search(sentence)
+        for sentence in text.split(".")
+    ):
+        return GROUP_DELIVERED
+    if _OUT_FOR_DELIVERY_RE.search(text):
+        return GROUP_OUT_FOR_DELIVERY
+    if code == "IN_TRANSIT" or any(
         marker in text
         for marker in (
             "versandt",
@@ -73,6 +97,7 @@ def _group_from_status(status: str, short_status: str | None = None) -> str:
             "verlassen",
             "hat die einrichtung",
             "einrichtung des versand",
+            "zugestellt",
         )
     ):
         return GROUP_TRANSIT
@@ -204,6 +229,9 @@ class AmazonAccountDataUpdateCoordinator(_BaseCoordinator):
         self._package_keys: dict[str, str] | None = None
         # Carrier tracking number -> last time it showed a stop countdown.
         self._final_stretch: dict[str, datetime] = {}
+        # Tracking pages of archived parcels: page key -> (shipment, read at).
+        # Nothing changes there any more, so they are read once a day only.
+        self._settled: dict[str, tuple[dict, datetime]] = {}
 
     async def _bind_package_keys(self, shipments: list[dict]) -> None:
         """Give every package a sensor key that stays with that package.
@@ -227,7 +255,14 @@ class AmazonAccountDataUpdateCoordinator(_BaseCoordinator):
         self._mark_polled()
         await self._load_archive()
         store = self.entry.data.get(CONF_AMAZON_COOKIES)
-        client = AmazonTrackingApiClient(final_stretch=set(self._final_stretch))
+        now = datetime.now(timezone.utc)
+        self._settled = {
+            k: v for k, v in self._settled.items() if now - v[1] < ARCHIVED_RECHECK
+        }
+        client = AmazonTrackingApiClient(
+            final_stretch=set(self._final_stretch),
+            settled={k: v[0] for k, v in self._settled.items()},
+        )
         if not load_cookie_store(client, store):
             await client.close()
             raise ConfigEntryAuthFailed("Amazon login required")
@@ -269,6 +304,11 @@ class AmazonAccountDataUpdateCoordinator(_BaseCoordinator):
             item["name"] = names.get(shipment_id) or item["carrier_name"]
             await self._apply_archive(item)
             result[shipment_id] = item
+            page = raw.get("page_key")
+            if page and not item["archived"]:
+                self._settled.pop(page, None)
+            elif page and raw.get("short_status") == "DELIVERED":
+                self._settled.setdefault(page, (copy.deepcopy(raw), now))
 
         self._apply_direction_overrides(result)
         self._keep_vanished(result)

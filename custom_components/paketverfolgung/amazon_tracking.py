@@ -7,6 +7,7 @@ Amazon shipments with the same ``events`` shape used by the other providers.
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import math
@@ -19,7 +20,12 @@ from aiohttp import ClientError
 from bs4 import BeautifulSoup
 from yarl import URL
 
-from .amazon_api import AMAZON_BASE, AMAZON_USER_AGENT, AmazonApiClient
+from .amazon_api import (
+    AMAZON_BASE,
+    AMAZON_USER_AGENT,
+    AmazonApiClient,
+    _query_value,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _BERLIN = ZoneInfo("Europe/Berlin")
@@ -536,6 +542,17 @@ def parse_vehicle_position(
     }
 
 
+def page_key(url: str) -> str:
+    """Names the package a tracking link leads to, or "" if the link doesn't.
+
+    The rest of the link (ref, vt ...) differs between places and visits.
+    """
+    order, shipment = _query_value(url, "orderId"), _query_value(url, "shipmentId")
+    if not order or not shipment:
+        return ""
+    return f"{order}|{shipment}|{_query_value(url, 'packageIndex') or '0'}"
+
+
 class AmazonTrackingApiClient(AmazonApiClient):
     """Amazon client that enriches base shipment parsing with full history.
 
@@ -547,15 +564,22 @@ class AmazonTrackingApiClient(AmazonApiClient):
         self,
         cookies: dict[str, str] | None = None,
         final_stretch: set[str] | None = None,
+        settled: dict[str, dict[str, Any]] | None = None,
     ) -> None:
+        """``settled``: known shipments by page key, not to be read again."""
         super().__init__(cookies)
+        self._settled = settled or {}
         self._final_stretch = frozenset(final_stretch or ())
 
     async def _fetch_tracking_page(self, url: str, desc: str) -> dict[str, Any] | None:
+        key = page_key(url)
+        if key in self._settled:
+            return copy.deepcopy(self._settled[key])
         html, final_url = await self._load_tracking_html(url)
         shipment = self._parse_tracking_page(html, final_url, desc)
         if not shipment:
             return None
+        shipment["page_key"] = key
         shipment["events"] = parse_amazon_events(html)
         wanted = vehicle_wanted(shipment, self._final_stretch)
         if wanted:
