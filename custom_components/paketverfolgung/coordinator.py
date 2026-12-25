@@ -349,6 +349,15 @@ def _delivery_moment(item: dict) -> datetime | None:
     return None
 
 
+def _delivery_day_only(item: dict) -> bool:
+    """True if the carrier names only the day of the delivery (DPD account)."""
+    for event in item.get("events") or []:
+        datum = str(event.get("datum") or "")
+        if dt_util.parse_datetime(datum):
+            return len(datum) == len("2026-12-24")
+    return False
+
+
 class _BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
     """Adds "when is the next poll" bookkeeping for the panel countdown."""
 
@@ -710,7 +719,10 @@ class _BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
             return
 
         moment = _delivery_moment(item)  # a dated carrier event is best
-        if moment is None:
+        # Only the day is known: midnight would archive the parcel hours too
+        # early, so take when it was first seen delivered, within that day.
+        day = moment if _delivery_day_only(item) else None
+        if moment is None or day:
             iso = self._delivered_since.get(sid)
             if iso is None:
                 moment = await self._estimate_delivery_moment(sid, item)
@@ -718,6 +730,8 @@ class _BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 self._archive_dirty = True
             else:
                 moment = dt_util.parse_datetime(iso) or dt_util.utcnow()
+        if day:
+            moment = min(max(moment, day), day + timedelta(hours=23, minutes=59))
 
         item["delivered_at"] = moment.isoformat()
         item["archived"] = manual or (

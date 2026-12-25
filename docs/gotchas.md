@@ -23,6 +23,9 @@
 ## Hermes
 - **Liste und Sendungsverlauf laufen auseinander:** Die Kontoliste meldet „Zugestellt“, während die öffentliche Verfolgung noch „In Zustellung“ zeigt. Der Verlauf wird deshalb weiter abgefragt, bis auch er die Zustellung kennt (höchstens bis zum Archiv); bis dahin gilt der Text der Liste.
 
+## Zustellzeitpunkt
+- **DPD-Konto nennt nur den Tag:** Das Datum allein bedeutet Mitternacht, die Sendung käme also Stunden zu früh ins Archiv. `_apply_archive` nimmt deshalb den Zeitpunkt, zu dem sie zuerst als zugestellt gesehen wurde, begrenzt auf diesen Tag.
+
 ## Amazon
 - **Status-Codes:** Neben dem Text liefert Amazon `shortStatus`. An echten Sendungen gesehen: `ORDER_PLACED`, `IN_TRANSIT`, `OUT_FOR_DELIVERY`, `DELIVERED`. Der Code geht vor, denn „zugestellt“ steht auch in Texten wie „Sendung wird zugestellt.“. Echte Texte dazu: „Bestellt. Zustellung: heute 18h – 22h“, „Versendet. Paket ist in der letzten Lieferstation angekommen. Zustellung: heute“, „In Zustellung. Zustellung heute 13:30 - 15:30“, „Heute zugestellt. Die Sendung wurde im Briefkasten zugestellt“. Einen fehlgeschlagenen Zustellversuch gab es dabei nicht; diese Texte sind angenommen.
 - **Sendungsseiten zugestellter Bestellungen:** Sie werden nach dem Archivieren nur noch einmal am Tag gelesen (`_settled` in `amazon_coordinator.py`), weil viele Abrufe eher ein CAPTCHA auslösen.
