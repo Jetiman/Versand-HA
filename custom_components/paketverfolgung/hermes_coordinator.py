@@ -36,8 +36,9 @@ _LOGGER = logging.getLogger(__name__)
 # Network-level failures that must not blank the Hermes sensors.
 _TRANSIENT_ERRORS = (HermesAccountError, TimeoutError)
 
-# In-flight parcels are refreshed every poll; delivered ones only backfilled
-# once, a few per poll, so an account with many old parcels stays cheap.
+# In-flight parcels are refreshed every poll; delivered ones only until their
+# detail says "delivered", a few per poll, so an account with many old parcels
+# stays cheap.
 _DETAIL_FETCHES_PER_POLL = 12
 # Hermes fills these in when the user gave no label / the sender is unknown.
 _PLACEHOLDER_LABELS = {"Meine Sendung"}
@@ -141,7 +142,13 @@ class HermesAccountDataUpdateCoordinator(_BaseCoordinator):
         for entry in ordered:
             shipment_id = entry["id"]
             detail = self._details.get(shipment_id)
-            wants = entry["group"] != GROUP_DELIVERED or detail is None
+            # A delivered parcel is asked until the detail says so, too - the
+            # one held may still be from "in Zustellung". Not once archived.
+            wants = (
+                entry["group"] != GROUP_DELIVERED
+                or detail is None
+                or not (detail.get("delivered") or self._is_archived(shipment_id))
+            )
             if wants and budget > 0:
                 budget -= 1
                 fetched = await self._lookup(shipment_id)
@@ -151,6 +158,8 @@ class HermesAccountDataUpdateCoordinator(_BaseCoordinator):
             item = merge_shipment(entry, detail)
             # The list is authoritative for "delivered" if it says so.
             if entry["group"] == GROUP_DELIVERED:
+                if not item["delivered"] and entry["status"]:
+                    item["status"] = entry["status"]
                 item["delivered"] = True
                 item["group"] = GROUP_DELIVERED
             item["forced"] = None
@@ -168,6 +177,9 @@ class HermesAccountDataUpdateCoordinator(_BaseCoordinator):
         self._notify_changes(result)
         _LOGGER.debug("Paketverfolgung (Hermes-Konto): %d parcel(s)", len(result))
         return result
+
+    def _is_archived(self, shipment_id: str) -> bool:
+        return bool(((self.data or {}).get(shipment_id) or {}).get("archived"))
 
     async def _lookup(self, shipment_id: str) -> dict | None:
         try:

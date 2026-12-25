@@ -6,6 +6,7 @@ import hmac
 import importlib
 import sys
 import types
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -341,3 +342,89 @@ def test_network_error_during_login_keeps_last_data():
     coord, _, UpdateFailed = _real_fetch_coordinator(hc, client, None)
     with pytest.raises(UpdateFailed):
         asyncio.run(coord._poll())
+
+
+# --- the detail of a delivered parcel --------------------------------------
+class _Tracking:
+    """Scripted public tracking: one answer per request."""
+
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), 0
+
+    async def fetch(self, _number):
+        self.calls += 1
+        return self.answers.pop(0) if self.answers else None
+
+
+def _detail(status, group, delivered=False, moment=None):
+    return {
+        "id": "H1", "carrier": "hermes", "name": "H1", "status": status,
+        "group": group, "direction": "receive", "delivery_from": None,
+        "delivery_to": None, "tracking_url": None, "delivered": delivered,
+        "events": [{"datum": moment, "status": status}] if moment else [],
+        "protected": False,
+    }
+
+
+def _listed(status):
+    return account.parse_shipments([{"shipmentId": "H1", "trackingStatus": status}])
+
+
+def _hermes(tracking, *lists):
+    ha_stubs.Store.files.clear()
+    hc = _coordinator_module()
+    entry = ha_stubs.Entry(
+        data={hc.CONF_HERMES_USERNAME: "u", hc.CONF_HERMES_PASSWORD: "p"},
+        options={const.CONF_NOTIFY_ENABLED: True},
+    )
+    hass = ha_stubs.Hass([entry])
+    coord = hc.HermesAccountDataUpdateCoordinator(hass, entry, None)
+    coord.client, coord.tracking = _FakeClient([None], lists), tracking
+    return hass, coord
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def test_delivered_parcel_does_not_keep_the_old_text():
+    tracking = _Tracking(
+        _detail("Sendung in Zustellung", const.GROUP_OUT_FOR_DELIVERY),
+        # the public tracking lags behind the account's list
+        _detail("Sendung in Zustellung", const.GROUP_OUT_FOR_DELIVERY),
+        _detail("Im Garten abgelegt", const.GROUP_DELIVERED, True, _now()),
+    )
+    hass, coord = _hermes(
+        tracking, _listed("Sendung in Zustellung"), *[_listed("Zugestellt")] * 3
+    )
+
+    async def polls():
+        await ha_stubs.poll(coord)
+        await ha_stubs.poll(coord)
+        assert coord.data["H1"]["status"] == "Zugestellt"
+        assert coord.data["H1"]["delivered"] is True
+        await ha_stubs.poll(coord)
+        assert coord.data["H1"]["status"] == "Im Garten abgelegt"
+        await ha_stubs.poll(coord)
+
+    asyncio.run(polls())
+    assert tracking.calls == 3  # final once the detail says "delivered"
+    assert ("changed", "H1", "Zugestellt") in hass.reported()
+    assert ("changed", "H1", "Sendung in Zustellung") not in hass.reported()
+
+
+def test_archived_parcel_is_not_asked_for_ever():
+    stuck = _detail(
+        "Sendung in Zustellung", const.GROUP_OUT_FOR_DELIVERY,
+        moment="2026-01-02T10:00:00+00:00",
+    )
+    tracking = _Tracking(*[stuck] * 5)
+    _, coord = _hermes(tracking, *[_listed("Zugestellt")] * 4)
+
+    async def polls():
+        for _ in range(4):
+            await ha_stubs.poll(coord)
+
+    asyncio.run(polls())
+    assert coord.data["H1"]["archived"] is True
+    assert tracking.calls == 1
