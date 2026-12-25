@@ -29,6 +29,8 @@ from .const import (
     CONF_CARRIER_OVERRIDES,
     CONF_DHL_SESSION,
     CONF_DIRECTION_OVERRIDES,
+    CONF_DPD_PASSWORD,
+    CONF_HERMES_PASSWORD,
     CONF_KEEP_VANISHED,
     CONF_MANUAL_ARCHIVE,
     CONF_NAMES,
@@ -702,11 +704,18 @@ def _reload_relevant(entry: ConfigEntry) -> str:
     """A signature of the entry parts whose change warrants a reload.
 
     Excluded: the rotating DHL OAuth token / Amazon session cookies / Picnic token that
-    the coordinators persist back into ``entry.data`` themselves, and the
+    the coordinators persist back into ``entry.data`` themselves, the DPD /
+    Hermes password (only signing in again changes it, and that reloads), and the
     notification options (read live each poll) so the panel toggle doesn't
     reload the integration.
     """
-    skip_data = (CONF_DHL_SESSION, CONF_AMAZON_COOKIES, CONF_PICNIC_TOKEN)
+    skip_data = (
+        CONF_DHL_SESSION,
+        CONF_AMAZON_COOKIES,
+        CONF_PICNIC_TOKEN,
+        CONF_DPD_PASSWORD,
+        CONF_HERMES_PASSWORD,
+    )
     skip_options = (*_NOTIFY_OPTIONS, CONF_KEEP_VANISHED)
     data = {k: v for k, v in entry.data.items() if k not in skip_data}
     options = {k: v for k, v in entry.options.items() if k not in skip_options}

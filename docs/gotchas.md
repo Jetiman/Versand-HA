@@ -13,6 +13,7 @@
 
 ## Einstellungen und Speicher
 - **Optionsdialog ersetzt alle Optionen:** Was `async_create_entry` nicht mitbekommt, ist gelöscht, auch Benachrichtigungen und Archiv-Markierungen. Deshalb immer mit `**self._entry.options` beginnen.
+- **Neuanmeldung lädt genau einmal neu:** `_finish_reauth` in `config_flow.py` speichert und lädt den Eintrag neu. Was dort gespeichert wird, muss in `_reload_relevant` (`__init__.py`) ausgenommen sein, sonst lädt der Update-Listener ein zweites Mal und meldet sich doppelt an (bei DPD droht dann ein CAPTCHA).
 - **Verzögertes Speichern und Neuladen:** `Store.async_delay_save` schreibt erst nach 30 Sekunden. Wird der Eintrag vorher neu geladen (z. B. nach dem Umbenennen einer Sendung), liest er die alte Datei. Löschungen deshalb sofort mit `async_save` schreiben.
 
 ## Version und Oberfläche

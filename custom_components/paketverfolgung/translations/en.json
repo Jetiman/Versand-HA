@@ -85,6 +85,28 @@
           "picnic_password": "Password",
           "picnic_country": "Country"
         }
+      },
+      "dpd_reauth": {
+        "title": "Sign in to DPD again",
+        "description": "DPD rejected the sign-in of **{username}**. Please enter the current password. Parcels, names and settings are kept.",
+        "data": {
+          "dpd_password": "Password"
+        }
+      },
+      "hermes_reauth": {
+        "title": "Sign in to Hermes again",
+        "description": "Hermes rejected the sign-in of **{username}**. Please enter the current password. Parcels, names and settings are kept.",
+        "data": {
+          "hermes_password": "Password"
+        }
+      },
+      "amazon_reauth": {
+        "title": "Sign in to Amazon again",
+        "description": "The Amazon session has expired. Please sign in again with the same Amazon account; if Amazon asks for a verification code, you enter it in the next step. Parcels, names and settings are kept.\n\nThe password is not stored, only the new session (cookies, in plain text, also in backups).",
+        "data": {
+          "amazon_username": "Email address",
+          "amazon_password": "Password"
+        }
       }
     },
     "error": {

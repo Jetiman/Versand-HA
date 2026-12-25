@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import voluptuous as vol
@@ -126,6 +127,18 @@ _DPD_LOGIN_SCHEMA = vol.Schema(
         ),
     }
 )
+
+
+def _password_schema(key: str) -> vol.Schema:
+    """Signing in again: the account is fixed, only the password is asked."""
+    return vol.Schema(
+        {
+            vol.Required(key): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+            )
+        }
+    )
+
 
 _HERMES_LOGIN_SCHEMA = vol.Schema(
     {
@@ -288,21 +301,8 @@ class PaketverfolgungConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             username = user_input[CONF_DPD_USERNAME].strip()
             password = user_input[CONF_DPD_PASSWORD]
-            # Own session = own cookie jar: the account spans three hosts.
-            client = DpdApiClient(
-                async_create_clientsession(self.hass), username, password
-            )
-            try:
-                await client.login()
-            except DpdAuthError as err:
-                _LOGGER.debug("DPD login failed: %s", err)
-                errors["base"] = "invalid_auth"
-            except DpdCaptchaError as err:
-                _LOGGER.debug("DPD login needs a CAPTCHA: %s", err)
-                errors["base"] = "dpd_captcha"
-            except DpdApiError as err:
-                _LOGGER.debug("DPD login error: %s", err)
-                errors["base"] = "cannot_connect"
+            if error := await self._dpd_login_error(username, password):
+                errors["base"] = error
             else:
                 await self.async_set_unique_id(f"{PROVIDER_DPD}_{username.lower()}")
                 self._abort_if_unique_id_configured()
@@ -319,6 +319,37 @@ class PaketverfolgungConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="dpd", data_schema=_DPD_LOGIN_SCHEMA, errors=errors
         )
 
+    async def _dpd_login_error(self, username: str, password: str) -> str | None:
+        """Try the login; returns the error key to show, None if it worked."""
+        # Own session = own cookie jar: the account spans three hosts.
+        client = DpdApiClient(
+            async_create_clientsession(self.hass), username, password
+        )
+        try:
+            await client.login()
+        except DpdAuthError as err:
+            _LOGGER.debug("DPD login failed: %s", err)
+            return "invalid_auth"
+        except DpdCaptchaError as err:
+            _LOGGER.debug("DPD login needs a CAPTCHA: %s", err)
+            return "dpd_captcha"
+        except DpdApiError as err:
+            _LOGGER.debug("DPD login error: %s", err)
+            return "cannot_connect"
+        return None
+
+    async def async_step_dpd_reauth(
+        self, user_input: dict[str, Any] | None = None
+    ) -> Any:
+        """DPD rejected the stored password - ask for the current one."""
+        return await self._password_reauth_step(
+            "dpd_reauth",
+            CONF_DPD_USERNAME,
+            CONF_DPD_PASSWORD,
+            self._dpd_login_error,
+            user_input,
+        )
+
     async def async_step_hermes(
         self, user_input: dict[str, Any] | None = None
     ) -> Any:
@@ -327,17 +358,8 @@ class PaketverfolgungConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             username = user_input[CONF_HERMES_USERNAME].strip()
             password = user_input[CONF_HERMES_PASSWORD]
-            # Own session = own cookie jar, never the shared one.
-            client = HermesAccountClient(async_create_clientsession(self.hass))
-            try:
-                await client.login(username, password)
-                await client.fetch_shipments()
-            except HermesAuthError as err:
-                _LOGGER.debug("Hermes login failed: %s", err)
-                errors["base"] = "hermes_auth"
-            except HermesAccountError as err:
-                _LOGGER.debug("Hermes login error: %s", err)
-                errors["base"] = "hermes_connect"
+            if error := await self._hermes_login_error(username, password):
+                errors["base"] = error
             else:
                 await self.async_set_unique_id(f"{PROVIDER_HERMES}_{username.lower()}")
                 self._abort_if_unique_id_configured()
@@ -353,6 +375,71 @@ class PaketverfolgungConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="hermes", data_schema=_HERMES_LOGIN_SCHEMA, errors=errors
         )
+
+    async def _hermes_login_error(self, username: str, password: str) -> str | None:
+        """Try the login; returns the error key to show, None if it worked."""
+        # Own session = own cookie jar, never the shared one.
+        client = HermesAccountClient(async_create_clientsession(self.hass))
+        try:
+            await client.login(username, password)
+            await client.fetch_shipments()
+        except HermesAuthError as err:
+            _LOGGER.debug("Hermes login failed: %s", err)
+            return "hermes_auth"
+        except HermesAccountError as err:
+            _LOGGER.debug("Hermes login error: %s", err)
+            return "hermes_connect"
+        return None
+
+    async def async_step_hermes_reauth(
+        self, user_input: dict[str, Any] | None = None
+    ) -> Any:
+        """Hermes rejected the stored password - ask for the current one."""
+        return await self._password_reauth_step(
+            "hermes_reauth",
+            CONF_HERMES_USERNAME,
+            CONF_HERMES_PASSWORD,
+            self._hermes_login_error,
+            user_input,
+        )
+
+    async def _password_reauth_step(
+        self,
+        step_id: str,
+        username_key: str,
+        password_key: str,
+        login_error: Callable[[str, str], Awaitable[str | None]],
+        user_input: dict[str, Any] | None,
+    ) -> Any:
+        entry = self._reauth_entry
+        if entry is None:
+            return self.async_abort(reason="reauth_unsupported")
+        username = entry.data.get(username_key, "")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            password = user_input[password_key]
+            error = await login_error(username, password)
+            if error is None:
+                return await self._finish_reauth(entry, {password_key: password})
+            errors["base"] = error
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=_password_schema(password_key),
+            errors=errors,
+            description_placeholders={"username": username},
+        )
+
+    async def _finish_reauth(self, entry: ConfigEntry, updates: dict[str, Any]) -> Any:
+        """Store the new sign-in and start the entry again with it.
+
+        What is stored here must be left out of ``_reload_relevant``, or the
+        update listener reloads (and signs in) a second time.
+        """
+        self.hass.config_entries.async_update_entry(
+            entry, data={**entry.data, **updates}
+        )
+        await self.hass.config_entries.async_reload(entry.entry_id)
+        return self.async_abort(reason="reauth_successful")
 
     async def async_step_picnic(
         self, user_input: dict[str, Any] | None = None
@@ -469,11 +556,7 @@ class PaketverfolgungConfigFlow(ConfigFlow, domain=DOMAIN):
         self._picnic_client = None
         entry = self._reauth_entry
         if entry is not None:
-            self.hass.config_entries.async_update_entry(
-                entry, data={**entry.data, **data}
-            )
-            await self.hass.config_entries.async_reload(entry.entry_id)
-            return self.async_abort(reason="reauth_successful")
+            return await self._finish_reauth(entry, data)
         await self.async_set_unique_id(f"{PROVIDER_PICNIC}_{username.lower()}")
         self._abort_if_unique_id_configured()
         return self.async_create_entry(title=f"Picnic ({username})", data=data)
@@ -520,15 +603,19 @@ class PaketverfolgungConfigFlow(ConfigFlow, domain=DOMAIN):
         return self._dhl_login_form("dhl_account", errors)
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> Any:
-        """The DHL session was rejected - sign in again."""
+        """The provider rejected the stored sign-in - ask for a new one."""
         entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
-        if entry is not None and entry.data.get(CONF_PROVIDER) == PROVIDER_PICNIC:
-            self._reauth_entry = entry
-            return await self.async_step_picnic_reauth()
-        if entry is None or entry.data.get(CONF_PROVIDER) != PROVIDER_DHL_ACCOUNT:
+        step = {
+            PROVIDER_AMAZON: self.async_step_amazon_reauth,
+            PROVIDER_DHL_ACCOUNT: self.async_step_reauth_confirm,
+            PROVIDER_DPD: self.async_step_dpd_reauth,
+            PROVIDER_HERMES: self.async_step_hermes_reauth,
+            PROVIDER_PICNIC: self.async_step_picnic_reauth,
+        }.get(entry.data.get(CONF_PROVIDER) if entry is not None else None)
+        if step is None:
             return self.async_abort(reason="reauth_unsupported")
         self._reauth_entry = entry
-        return await self.async_step_reauth_confirm()
+        return await step()
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -544,11 +631,7 @@ class PaketverfolgungConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.debug("DHL re-login failed: %s", err)
                 errors["base"] = _dhl_error_key(err)
             else:
-                self.hass.config_entries.async_update_entry(
-                    entry, data={**entry.data, CONF_DHL_SESSION: session}
-                )
-                await self.hass.config_entries.async_reload(entry.entry_id)
-                return self.async_abort(reason="reauth_successful")
+                return await self._finish_reauth(entry, {CONF_DHL_SESSION: session})
 
         return self._dhl_login_form("reauth_confirm", errors)
 
@@ -576,6 +659,17 @@ class PaketverfolgungConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> Any:
         """Authenticate an Amazon.de account. Only the session is persisted."""
+        return await self._amazon_login_step("amazon", user_input)
+
+    async def async_step_amazon_reauth(
+        self, user_input: dict[str, Any] | None = None
+    ) -> Any:
+        """The Amazon session expired - sign in again."""
+        return await self._amazon_login_step("amazon_reauth", user_input)
+
+    async def _amazon_login_step(
+        self, step_id: str, user_input: dict[str, Any] | None
+    ) -> Any:
         errors: dict[str, str] = {}
         if user_input is not None:
             client = AmazonApiClient()
@@ -594,20 +688,26 @@ class PaketverfolgungConfigFlow(ConfigFlow, domain=DOMAIN):
                 if result.otp is not None:
                     self._amazon_challenge = result.otp
                     return await self.async_step_amazon_otp()
-                await self.async_set_unique_id(PROVIDER_AMAZON)
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(
-                    title="Amazon",
-                    data={
-                        CONF_PROVIDER: PROVIDER_AMAZON,
-                        CONF_AMAZON_COOKIES: export_cookie_store(client),
-                    },
-                )
+                return await self._amazon_finish(client)
             finally:
                 await client.close()
 
         return self.async_show_form(
-            step_id="amazon", data_schema=_AMAZON_LOGIN_SCHEMA, errors=errors
+            step_id=step_id, data_schema=_AMAZON_LOGIN_SCHEMA, errors=errors
+        )
+
+    async def _amazon_finish(self, client: AmazonApiClient) -> Any:
+        """Signed in - create the entry (or renew its session on reauth)."""
+        cookies = export_cookie_store(client)
+        if self._reauth_entry is not None:
+            return await self._finish_reauth(
+                self._reauth_entry, {CONF_AMAZON_COOKIES: cookies}
+            )
+        await self.async_set_unique_id(PROVIDER_AMAZON)
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title="Amazon",
+            data={CONF_PROVIDER: PROVIDER_AMAZON, CONF_AMAZON_COOKIES: cookies},
         )
 
     async def async_step_amazon_otp(
@@ -634,15 +734,7 @@ class PaketverfolgungConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.debug("Amazon OTP failed: %s", err)
                 errors["base"] = "amazon_otp"
             else:
-                await self.async_set_unique_id(PROVIDER_AMAZON)
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(
-                    title="Amazon",
-                    data={
-                        CONF_PROVIDER: PROVIDER_AMAZON,
-                        CONF_AMAZON_COOKIES: export_cookie_store(client),
-                    },
-                )
+                return await self._amazon_finish(client)
             finally:
                 await client.close()
 

@@ -85,6 +85,28 @@
           "picnic_password": "Passwort",
           "picnic_country": "Land"
         }
+      },
+      "dpd_reauth": {
+        "title": "DPD-Konto erneut anmelden",
+        "description": "DPD hat die Anmeldung von **{username}** abgelehnt. Bitte gib das aktuelle Passwort ein. Sendungen, Namen und Einstellungen bleiben erhalten.",
+        "data": {
+          "dpd_password": "Passwort"
+        }
+      },
+      "hermes_reauth": {
+        "title": "Hermes-Konto erneut anmelden",
+        "description": "Hermes hat die Anmeldung von **{username}** abgelehnt. Bitte gib das aktuelle Passwort ein. Sendungen, Namen und Einstellungen bleiben erhalten.",
+        "data": {
+          "hermes_password": "Passwort"
+        }
+      },
+      "amazon_reauth": {
+        "title": "Amazon-Konto erneut anmelden",
+        "description": "Die Amazon-Sitzung ist abgelaufen. Bitte melde dich mit demselben Amazon-Konto erneut an; verlangt Amazon einen Bestätigungscode, wird er im nächsten Schritt abgefragt. Sendungen, Namen und Einstellungen bleiben erhalten.\n\nDas Passwort wird nicht gespeichert, nur die neue Sitzung (Cookies, im Klartext, auch in Backups).",
+        "data": {
+          "amazon_username": "E-Mail-Adresse",
+          "amazon_password": "Passwort"
+        }
       }
     },
     "error": {
