@@ -75,3 +75,25 @@ def test_nothing_to_take_over():
     first = ha_stubs.Entry("first")
     init._adopt_notifications(ha_stubs.Hass([first]), first)
     assert first.options == {}
+
+
+# --- the set_notifications action --------------------------------------------
+def test_switching_off_keeps_the_targets():
+    init = ha_stubs.load_init(PKG)
+    entry = ha_stubs.Entry(options=NOTIFY)
+    init._set_notifications(ha_stubs.Hass([entry]), enabled=False)
+    assert entry.options == {**NOTIFY, const.CONF_NOTIFY_ENABLED: False}
+
+
+def test_given_fields_are_set_on_every_entry():
+    init = ha_stubs.load_init(PKG)
+    entries = [ha_stubs.Entry("a", options=NOTIFY), ha_stubs.Entry("b")]
+    init._set_notifications(
+        ha_stubs.Hass(entries), enabled=True, targets=["notify.phone", " "], on_new=True
+    )
+    for entry in entries:
+        assert entry.options[const.CONF_NOTIFY_TARGETS] == ["phone"]
+        assert entry.options[const.CONF_NOTIFY_ON_NEW] is True
+    assert entries[0].options[const.CONF_NOTIFY_SHORT_NAME] is True
+    init._set_notifications(ha_stubs.Hass(entries), targets=[])  # on purpose
+    assert entries[0].options[const.CONF_NOTIFY_TARGETS] == []

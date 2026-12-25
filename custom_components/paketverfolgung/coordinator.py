@@ -378,6 +378,7 @@ class _BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         # frozen at their last state) - only kept while ``keep_vanished`` is on.
         self._known: dict[str, dict] = {}
         self._known_store: Store | None = None
+        self._known_unsaved = False
 
     async def _async_update_data(self) -> dict[str, dict]:
         self._served_stale = False
@@ -655,7 +656,18 @@ class _BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
 
     def _save_known(self) -> None:
         if self._known_store is not None:
+            self._known_unsaved = True
             self._known_store.async_delay_save(lambda: dict(self._known), 30)
+
+    async def async_save_pending(self) -> None:
+        """The entry is unloaded: write now what was to be saved later.
+
+        After a reload the new coordinator reads the file at once, and after a
+        removal a late write would bring the deleted file back.
+        """
+        if self._known_store is not None and self._known_unsaved:
+            self._known_unsaved = False
+            await self._known_store.async_save(dict(self._known))
 
     async def async_forget_vanished(self, sid: str) -> bool:
         """Delete a vanished shipment for good (the panel's "Löschen")."""

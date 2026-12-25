@@ -308,8 +308,9 @@ class ShipmentSensor(CoordinatorEntity, SensorEntity):
     """A single tracked shipment/parcel (carrier-agnostic)."""
 
     _attr_has_entity_name = True
-    # The van position changes every minute: keep it out of the history.
-    _unrecorded_attributes = frozenset({"vehicle"})
+    # The van position changes every minute, and "events" repeats the whole
+    # history with every change: keep both out of the recorder's database.
+    _unrecorded_attributes = frozenset({"vehicle", "events"})
 
     def __init__(self, coordinator, entry_id: str, item_id: str) -> None:
         super().__init__(coordinator)

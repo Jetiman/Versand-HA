@@ -12,6 +12,7 @@ from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.storage import Store
 from homeassistant.loader import async_get_integration
 
 from .amazon_coordinator import AmazonAccountDataUpdateCoordinator
@@ -81,6 +82,9 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS = ["sensor", "button"]
 
 _STATIC_PATH_KEY = "_static_path_registered"
+
+# Files the coordinators keep per entry: "<domain>.<name>.<entry id>"
+_STORES = ("archive", "known", "ups", "numbers", "amazon_keys")
 
 _NOTIFY_OPTIONS = (
     CONF_NOTIFY_ENABLED,
@@ -175,11 +179,12 @@ _SET_KEEP_VANISHED_SCHEMA = vol.Schema({vol.Optional("enabled", default=True): v
 _SET_NOTIFICATIONS_SCHEMA = vol.Schema(
     {
         vol.Optional("enabled", default=True): vol.Coerce(bool),
-        vol.Optional("targets", default=list): _as_str_list,
-        vol.Optional("on_new", default=True): vol.Coerce(bool),
-        vol.Optional("on_status_change", default=True): vol.Coerce(bool),
-        vol.Optional("out_for_delivery_only", default=False): vol.Coerce(bool),
-        vol.Optional("short_name", default=False): vol.Coerce(bool),
+        # No defaults: what a call leaves out stays as it is.
+        vol.Optional("targets"): _as_str_list,
+        vol.Optional("on_new"): vol.Coerce(bool),
+        vol.Optional("on_status_change"): vol.Coerce(bool),
+        vol.Optional("out_for_delivery_only"): vol.Coerce(bool),
+        vol.Optional("short_name"): vol.Coerce(bool),
     }
 )
 
@@ -290,15 +295,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             _set_keep_vanished(hass, bool(call.data.get("enabled", True)))
 
         async def _async_set_notifications(call: ServiceCall) -> None:
-            _set_notifications(
-                hass,
-                bool(call.data.get("enabled", True)),
-                call.data.get("targets", []),
-                bool(call.data.get("on_new", True)),
-                bool(call.data.get("on_status_change", True)),
-                bool(call.data.get("out_for_delivery_only", False)),
-                bool(call.data.get("short_name", False)),
-            )
+            _set_notifications(hass, **call.data)
 
         async def _async_test_notification(call: ServiceCall) -> None:
             await _test_notification(hass)
@@ -602,42 +599,37 @@ async def _archive_now(
 
 def _set_notifications(
     hass: HomeAssistant,
-    enabled: bool,
-    targets: list[str],
-    on_new: bool = True,
-    on_status_change: bool = True,
-    out_for_delivery_only: bool = False,
-    short_name: bool = False,
+    enabled: bool = True,
+    targets: list[str] | None = None,
+    on_new: bool | None = None,
+    on_status_change: bool | None = None,
+    out_for_delivery_only: bool | None = None,
+    short_name: bool | None = None,
 ) -> None:
-    """Store the notification on/off flag + target list on every entry."""
-    clean = [
-        t[len("notify."):] if t.startswith("notify.") else t
-        for t in (str(x).strip() for x in targets)
-        if t and t.strip()
-    ]
+    """Store the notification settings on every entry; None = leave as it is."""
+    if targets is not None:
+        targets = [
+            t[len("notify."):] if t.startswith("notify.") else t
+            for t in (str(x).strip() for x in targets)
+            if t
+        ]
+    given = {
+        CONF_NOTIFY_ENABLED: enabled,
+        CONF_NOTIFY_TARGETS: targets,
+        CONF_NOTIFY_ON_NEW: on_new,
+        CONF_NOTIFY_ON_STATUS_CHANGE: on_status_change,
+        CONF_NOTIFY_OUT_FOR_DELIVERY_ONLY: out_for_delivery_only,
+        CONF_NOTIFY_SHORT_NAME: short_name,
+    }
+    changes = {k: v for k, v in given.items() if v is not None}
     for entry in hass.config_entries.async_entries(DOMAIN):
         hass.config_entries.async_update_entry(
-            entry,
-            options={
-                **entry.options,
-                CONF_NOTIFY_ENABLED: enabled,
-                CONF_NOTIFY_TARGETS: clean,
-                CONF_NOTIFY_ON_NEW: on_new,
-                CONF_NOTIFY_ON_STATUS_CHANGE: on_status_change,
-                CONF_NOTIFY_OUT_FOR_DELIVERY_ONLY: out_for_delivery_only,
-                CONF_NOTIFY_SHORT_NAME: short_name,
-            },
+            entry, options={**entry.options, **changes}
         )
     for coordinator in hass.data.get(DOMAIN, {}).values():
         if hasattr(coordinator, "async_update_listeners"):
             coordinator.async_update_listeners()
-    _LOGGER.info(
-        "Paketverfolgung: Benachrichtigungen %s -> %s (neu=%s, status=%s)",
-        "an" if enabled else "aus",
-        clean,
-        on_new,
-        on_status_change,
-    )
+    _LOGGER.info("Paketverfolgung: Benachrichtigungen geändert: %s", changes)
 
 
 def _set_keep_vanished(hass: HomeAssistant, enabled: bool) -> None:
@@ -733,7 +725,17 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """An entry was deleted: pass the summary sensors on if it owned them."""
+    """An entry was deleted: remove what it stored and, with the last entry,
+    the sidebar panel; pass the summary sensors on if it owned them."""
+    for name in _STORES:
+        await Store(hass, 1, f"{DOMAIN}.{name}.{entry.entry_id}").async_remove()
+    if not [
+        e
+        for e in hass.config_entries.async_entries(DOMAIN)
+        if e.entry_id != entry.entry_id
+    ]:
+        if PANEL_URL_PATH in hass.data.get(frontend.DATA_PANELS, {}):
+            frontend.async_remove_panel(hass, PANEL_URL_PATH)
     await async_hand_over_summary_sensors(hass, entry)
 
 
@@ -741,5 +743,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id, None)
+        coordinator = hass.data[DOMAIN].pop(entry.entry_id, None)
+        if coordinator is not None:
+            await coordinator.async_save_pending()
     return unload_ok

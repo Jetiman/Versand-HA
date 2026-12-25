@@ -151,7 +151,8 @@ set_notifications:
   description: >-
     Schaltet die Benachrichtigungen an oder aus, einzeln für "neue Sendung"
     und "Statusänderung", und legt die Ziele fest (notify.*-Dienste). Gilt
-    für alle Einträge. Wird auch von der Oberfläche verwendet.
+    für alle Einträge. Weggelassene Felder bleiben unverändert. Wird auch
+    von der Oberfläche verwendet.
   fields:
     enabled:
       name: Aktiviert
