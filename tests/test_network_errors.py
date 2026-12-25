@@ -200,3 +200,15 @@ def test_first_data_of_a_new_number_is_still_reported():
 
     run(polls())
     assert hass.reported() == [("changed", "A", "Unterwegs")]
+
+
+def test_first_number_after_an_empty_list_is_reported():
+    hass, coord = _number_list(_Dhl([_dhl("A")]), [])
+
+    async def polls():
+        assert await ha_stubs.poll(coord) == {}
+        coord.entry.options[const.CONF_TRACKING_NUMBERS] = ["A"]
+        await ha_stubs.poll(coord)
+
+    run(polls())
+    assert hass.reported() == [("detected", "A", "Unterwegs")]

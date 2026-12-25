@@ -663,7 +663,10 @@ class _BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         if not item or not item.get("vanished"):
             return False
         self._known.pop(sid, None)
-        self._save_known()
+        if self._known_store is not None:
+            # At once, not delayed: a reload in between (e.g. renaming another
+            # shipment) would read the old file and bring it back.
+            await self._known_store.async_save(dict(self._known))
         self.async_set_updated_data(
             {k: v for k, v in (self.data or {}).items() if k != sid}
         )
@@ -804,12 +807,6 @@ class TrackingNumbersDataUpdateCoordinator(_BaseCoordinator):
             for k, v in (self._config(CONF_NAMES, {}) or {}).items()
             if str(v).strip()
         }
-        if not numbers:
-            self.carriers.clear()
-            self._archived_items.clear()
-            self._archived_checked.clear()
-            await self._save_numbers_state()
-            return {}
 
         def _frozen(n: str) -> dict | None:
             """The stored data of an archived shipment, unless its carrier
@@ -1223,7 +1220,12 @@ class DhlAccountDataUpdateCoordinator(TrackingNumbersDataUpdateCoordinator):
                     "verwende bekannte Sendungen: %s",
                     err,
                 )
-                return [n for n in self.data if n not in numbers] + numbers
+                # Vanished ones stay in the archive (see _keep_vanished).
+                return [
+                    n
+                    for n, item in self.data.items()
+                    if n not in numbers and not item.get("vanished")
+                ] + numbers
             raise UpdateFailed(f"DHL-Kontoabfrage fehlgeschlagen: {err}") from err
         except DhlAuthError as err:
             self.dhl_account_status = str(err)

@@ -369,6 +369,53 @@ def test_dhl_hiccup_keeps_known_shipments():
     assert coord.dhl_account_status == "timeout"
 
 
+def test_dhl_hiccup_leaves_vanished_shipments_in_the_archive():
+    err = account.DhlConnectionError("timeout")
+    known = {"A": {"id": "A"}, "B": {"id": "B", "vanished": True, "archived": True}}
+    coord = make_coordinator(FakeAccount(error=err), SESSION, data=known)
+    assert run(coord._merge_dhl_account_numbers([])) == ["A"]
+
+
+class _NoDhlSearch:
+    async def fetch_shipments(self, numbers):
+        return []
+
+
+def test_empty_account_keeps_the_archive_and_reports_the_next_shipment():
+    ha_stubs.Store.files.clear()
+    entry = ha_stubs.Entry(
+        data={"dhl_session": SESSION},
+        options={const.CONF_KEEP_VANISHED: True, const.CONF_NOTIFY_ENABLED: True},
+    )
+    ha_stubs.Store.files[f"{const.DOMAIN}.known.{entry.entry_id}"] = {
+        "OLD": {"id": "OLD", "status": "Zugestellt", "vanished": True, "archived": True}
+    }
+    hass = ha_stubs.Hass([entry])
+    coord = coordinator.DhlAccountDataUpdateCoordinator(hass, entry, None)
+    coord.dhl_account, coord.dhl = FakeAccount(ids=[]), _NoDhlSearch()
+
+    class _Search:
+        async def fetch_shipments(self, numbers):
+            return [
+                {
+                    "id": n,
+                    "sendungsinfo": {},
+                    "sendungsdetails": {
+                        "sendungsverlauf": {"fortschritt": 2, "kurzStatus": "Unterwegs"}
+                    },
+                }
+                for n in numbers
+            ]
+
+    async def polls():
+        assert list(await ha_stubs.poll(coord)) == ["OLD"]  # nothing listed
+        coord.dhl_account, coord.dhl = FakeAccount(ids=["NEW"]), _Search()
+        assert set(await ha_stubs.poll(coord)) == {"NEW", "OLD"}
+
+    run(polls())
+    assert hass.reported() == [("detected", "NEW", "Unterwegs")]
+
+
 def test_dhl_hiccup_on_first_poll_is_retried_later():
     coord = make_coordinator(
         FakeAccount(error=account.DhlConnectionError("timeout")), SESSION, data=None
@@ -745,6 +792,18 @@ def test_option_off_keeps_nothing_and_forgets():
 def test_typed_in_numbers_never_keep_vanished():
     coord = object.__new__(coordinator.TrackingNumbersDataUpdateCoordinator)
     assert coord._keeps_vanished is False
+
+
+def test_deleted_shipment_stays_deleted_after_a_quick_reload():
+    coord = _keeper()
+    coord._known = {"A": {"id": "A", "vanished": True}, "B": {"id": "B"}}
+    ha_stubs.Store.files["known"] = dict(coord._known)
+    coord._known_store = ha_stubs.Store(None, 1, "known")
+    coord.data = {"A": {"id": "A", "vanished": True}}
+    coord.async_set_updated_data = lambda data: None
+    assert run(coord.async_forget_vanished("A")) is True
+    # already written, not only scheduled: a reload reads the file right away
+    assert ha_stubs.Store.files["known"] == {"B": {"id": "B"}}
 
 
 def test_forgetting_a_vanished_shipment():
