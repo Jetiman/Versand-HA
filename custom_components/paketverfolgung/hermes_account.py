@@ -169,8 +169,8 @@ class HermesAccountClient:
                     raise HermesAccountError(
                         f"Hermes user check returned HTTP {resp.status}"
                     )
-        except ClientError as err:
-            raise HermesAccountError(f"Network error during Hermes login: {err}") from err
+        except (ClientError, TimeoutError) as err:
+            raise HermesAccountError(f"Network error during Hermes login: {err!r}") from err
 
     async def _refresh(self) -> bool:
         try:
@@ -180,7 +180,7 @@ class HermesAccountClient:
                 timeout=_TIMEOUT,
             ) as resp:
                 return resp.status == 200
-        except ClientError:
+        except (ClientError, TimeoutError):
             return False
 
     async def _get_list(self) -> tuple[int, Any]:
@@ -203,8 +203,8 @@ class HermesAccountClient:
             status, payload = await self._get_list()
             if status in (401, 403) and await self._refresh():
                 status, payload = await self._get_list()
-        except ClientError as err:
-            raise HermesAccountError(f"Network error fetching Hermes list: {err}") from err
+        except (ClientError, TimeoutError) as err:
+            raise HermesAccountError(f"Network error fetching Hermes list: {err!r}") from err
         except ValueError as err:
             raise HermesAccountError(f"Hermes list returned no JSON: {err}") from err
 

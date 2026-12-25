@@ -2,92 +2,25 @@
 import asyncio
 import base64
 import importlib
-import importlib.util
 import json
 import sys
 import time
 import types
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
 
+import ha_stubs
+from ha_stubs import AuthFailed as _AuthFailed, Plain as _Plain, UpdateFailed as _UpdateFailed
+
 PKG_DIR = Path(__file__).resolve().parents[1] / "custom_components" / "paketverfolgung"
 PKG = "pv_dhl_under_test"
 
 
-# --- Home Assistant stand-ins (just enough to import coordinator.py) --------
-class _StubModule(types.ModuleType):
-    def __getattr__(self, name):
-        if name.startswith("__"):
-            raise AttributeError(name)
-        value = MagicMock(name=f"{self.__name__}.{name}")
-        setattr(self, name, value)
-        return value
-
-
-class _Finder:
-    def find_spec(self, name, path=None, target=None):
-        if name == "homeassistant" or name.startswith("homeassistant."):
-            import importlib.machinery
-
-            return importlib.machinery.ModuleSpec(name, self, is_package=True)
-        return None
-
-    def create_module(self, spec):
-        module = _StubModule(spec.name)
-        module.__path__ = []
-        return module
-
-    def exec_module(self, module):
-        pass
-
-
-class _Coordinator:
-    def __init__(self, hass=None, logger=None, name=None, update_interval=None, **kw):
-        self.hass = hass
-        self.update_interval = update_interval
-        self.data = None
-
-    def __class_getitem__(cls, item):
-        return cls
-
-
-class _AuthFailed(Exception):
-    pass
-
-
-class _Plain:
-    """Stand-in base class for HA entity classes (sensor.py subclasses them)."""
-
-    def __init__(self, *args, **kwargs):
-        pass
-
-    async def async_remove(self):
-        pass
-
-    def __class_getitem__(cls, item):
-        return cls
-
-
-class _UpdateFailed(Exception):
-    pass
-
-
 def _load():
-    if not any(isinstance(f, _Finder) for f in sys.meta_path):
-        sys.meta_path.append(_Finder())
-    uc = importlib.import_module("homeassistant.helpers.update_coordinator")
-    uc.DataUpdateCoordinator = _Coordinator
-    uc.UpdateFailed = _UpdateFailed
-    importlib.import_module("homeassistant.exceptions").ConfigEntryAuthFailed = _AuthFailed
-    importlib.import_module("homeassistant.core").callback = lambda f: f
-    uc.CoordinatorEntity = type("CoordinatorEntity", (_Plain,), {})
-    importlib.import_module("homeassistant.components.sensor").SensorEntity = type(
-        "SensorEntity", (_Plain,), {}
-    )
+    ha_stubs.install()
     pkg = types.ModuleType(PKG)
     pkg.__path__ = [str(PKG_DIR)]
     sys.modules[PKG] = pkg
@@ -850,13 +783,7 @@ def _load_init():
         _ValidationError
     )
     importlib.import_module("homeassistant.config_entries").SOURCE_IMPORT = "import"
-    spec = importlib.util.spec_from_file_location(
-        f"{PKG}.integration_init", PKG_DIR / "__init__.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    return ha_stubs.load_init(PKG)
 
 
 class _Entry:

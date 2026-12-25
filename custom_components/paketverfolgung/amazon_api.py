@@ -37,6 +37,10 @@ class AmazonApiError(Exception):
     """Base Amazon provider error."""
 
 
+class AmazonBlockedError(AmazonApiError):
+    """Amazon answered a poll with an error or robot-check page."""
+
+
 class AmazonAuthError(AmazonApiError):
     """Amazon authentication failed or expired."""
 
@@ -111,6 +115,18 @@ def _looks_captcha(html: str) -> bool:
         or "/errors/validatecaptcha" in lowered
         or "löse das rätsel" in lowered
     )
+
+
+def _raise_if_blocked(status: int, html: str, has_content: bool) -> None:
+    """Tell an error / robot-check page from a real page without shipments.
+
+    Such a page carries no orders. Read as an ordinary page it would look like
+    an account that lost all its shipments at once.
+    """
+    if status == 429 or status >= 500:
+        raise AmazonBlockedError(f"Amazon answered with HTTP {status}")
+    if not has_content and _looks_captcha(html):
+        raise AmazonBlockedError("Amazon answered with a robot check (CAPTCHA)")
 
 
 def _otp_challenge(
@@ -498,8 +514,8 @@ class AmazonApiClient:
             raise AmazonAuthError(
                 "Amazon rejected the login or returned an unsupported verification page"
             )
-        except ClientError as err:
-            raise AmazonAuthError(f"Network error during Amazon login: {err}") from err
+        except (ClientError, TimeoutError) as err:
+            raise AmazonAuthError(f"Network error during Amazon login: {err!r}") from err
 
     async def submit_otp(
         self, challenge: AmazonOtpChallenge, code: str
@@ -526,9 +542,9 @@ class AmazonApiClient:
                     raise AmazonCaptchaError("Amazon captcha/manual login required")
                 raise AmazonAuthError("Amazon verification code was not accepted")
             return self.export_cookies()
-        except ClientError as err:
+        except (ClientError, TimeoutError) as err:
             raise AmazonAuthError(
-                f"Network error during Amazon verification: {err}"
+                f"Network error during Amazon verification: {err!r}"
             ) from err
 
     async def fetch_shipments(
@@ -541,6 +557,7 @@ class AmazonApiClient:
             async with self._session.get(
                 AMAZON_ORDERS_URL, headers=_headers(), timeout=25
             ) as response:
+                status = response.status
                 html = await response.text()
                 final_url = str(response.url)
             if "auth-workflow" in html or "/ap/signin" in final_url:
@@ -550,6 +567,7 @@ class AmazonApiClient:
             order_cards = soup.select(
                 ".order-card.js-order-card, .order-card, [data-order-id], .js-order-card"
             )
+            _raise_if_blocked(status, html, bool(order_cards))
 
             shipments: list[dict[str, Any]] = []
             seen_ids: set[str] = set()
@@ -640,9 +658,9 @@ class AmazonApiClient:
                     "Amazon: %d order card(s) but nothing extracted", len(order_cards)
                 )
             return shipments, self.export_cookies()
-        except ClientError as err:
+        except (ClientError, TimeoutError) as err:
             raise AmazonApiError(
-                f"Network error fetching Amazon orders: {err}"
+                f"Network error fetching Amazon orders: {err!r}"
             ) from err
 
     async def _load_tracking_html(self, url: str) -> tuple[str, str]:
@@ -651,15 +669,17 @@ class AmazonApiClient:
             async with self._session.get(
                 url, headers=_headers(AMAZON_ORDERS_URL), timeout=25
             ) as response:
+                status = response.status
                 html = await response.text()
                 final_url = str(response.url)
-        except ClientError as err:
+        except (ClientError, TimeoutError) as err:
             raise AmazonApiError(
-                f"Network error fetching Amazon tracking page: {err}"
+                f"Network error fetching Amazon tracking page: {err!r}"
             ) from err
 
         if "auth-workflow" in html or "/ap/signin" in final_url:
             raise AmazonAuthError("Amazon session expired while opening tracking page")
+        _raise_if_blocked(status, html, "page-state" in html)
         return html, final_url
 
     async def _fetch_tracking_page(

@@ -1,5 +1,10 @@
 # Bekannte Fallstricke
 
+## Abrufe
+- **Zeitüberschreitung ist kein `ClientError`:** Läuft das `timeout` von aiohttp ab, kommt ein einfacher `TimeoutError`. Wer nur `ClientError` abfängt, lässt den ganzen Abruf scheitern, und alle Sensoren des Eintrags werden „nicht verfügbar“. Immer `(ClientError, TimeoutError)` abfangen und den Fehler mit `{err!r}` ausgeben, denn der Text eines `TimeoutError` ist leer.
+- **Fehlerseite mit Status 200:** DHL liefert bei Wartung HTML statt JSON (`ValueError`), Amazon eine CAPTCHA-Seite ohne Bestellungen. Als leere Liste gelesen wären alle Sendungen weg und beim nächsten Abruf „neu“. Solche Antworten gehören als Fehler gemeldet; `_transient` in `coordinator.py` zeigt dann den letzten Stand weiter.
+- **Leere Liste ist ein normales Ergebnis:** Auch ohne Sendungen muss `_poll` ganz durchlaufen. Ein früher Ausstieg überspringt das Archiv der verschwundenen Sendungen und die Bestandsaufnahme für die Benachrichtigungen.
+
 ## Benachrichtigungen
 - **Wanderndes Lieferfenster:** Während der Zustellung verschiebt Amazon das Zeitfenster („heute 15:15 - 17:15“ → „15:30 - 17:30“ → zurück) mehrmals um eine Viertelstunde. `_stable_status` in `coordinator.py` ersetzt die Uhrzeiten beim Vergleich durch einen Platzhalter (Tag bleibt drin), sonst kommt bei jeder Verschiebung eine Nachricht je Paket.
 

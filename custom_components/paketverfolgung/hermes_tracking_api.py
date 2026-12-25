@@ -110,9 +110,9 @@ class HermesTrackingApiClient:
                         f"Hermes tracking for {number} returned status {resp.status}"
                     )
                 payload = await resp.json(content_type=None)
-        except ClientError as err:
+        except (ClientError, TimeoutError) as err:
             raise HermesTrackingApiError(
-                f"Network error fetching Hermes tracking for {number}: {err}"
+                f"Network error fetching Hermes tracking for {number}: {err!r}"
             ) from err
         except ValueError as err:  # bad JSON
             raise HermesTrackingApiError(

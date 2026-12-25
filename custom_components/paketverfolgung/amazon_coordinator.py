@@ -8,9 +8,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from .amazon_api import AmazonApiError, AmazonAuthError
+from .amazon_api import AmazonApiError, AmazonAuthError, AmazonBlockedError
 from .amazon_session import export_cookie_store, load_cookie_store
 from .amazon_tracking import AmazonTrackingApiClient
 from .const import (
@@ -239,7 +238,10 @@ class AmazonAccountDataUpdateCoordinator(_BaseCoordinator):
         except AmazonAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except AmazonApiError as err:
-            raise UpdateFailed(f"Error fetching Amazon deliveries: {err}") from err
+            if isinstance(err, AmazonBlockedError):
+                # Asking every minute would only prolong the block.
+                self.update_interval = self._base_interval()
+            return self._transient("Amazon-Abruf fehlgeschlagen", err)
         finally:
             await client.close()
 
@@ -276,15 +278,18 @@ class AmazonAccountDataUpdateCoordinator(_BaseCoordinator):
         _LOGGER.debug("Paketverfolgung (Amazon): %d delivery item(s)", len(result))
         return result
 
-    def _tune_interval(self, result: dict[str, dict]) -> None:
-        """Poll once a minute while a parcel is on the last stretch (a live
-        "N Stopps entfernt" countdown, kept until delivery - see
-        FINAL_STRETCH_HOLD), otherwise use the configured interval."""
-        base = timedelta(
+    def _base_interval(self) -> timedelta:
+        return timedelta(
             minutes=self.entry.options.get(
                 CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL_MINUTES
             )
         )
+
+    def _tune_interval(self, result: dict[str, dict]) -> None:
+        """Poll once a minute while a parcel is on the last stretch (a live
+        "N Stopps entfernt" countdown, kept until delivery - see
+        FINAL_STRETCH_HOLD), otherwise use the configured interval."""
+        base = self._base_interval()
         self._final_stretch = update_final_stretch(
             self._final_stretch,
             [i for i in result.values() if not i.get("vanished")],

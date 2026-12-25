@@ -54,8 +54,10 @@ class DhlApiClient:
                         f"DHL shipment search failed with status {resp.status}"
                     )
                 payload = await resp.json(content_type=None)
-        except ClientError as err:
-            raise DhlApiError(f"Network error fetching DHL shipments: {err}") from err
+        except (ClientError, TimeoutError) as err:
+            raise DhlApiError(f"Network error fetching DHL shipments: {err!r}") from err
+        except ValueError as err:  # e.g. an HTML maintenance page with status 200
+            raise DhlApiError(f"DHL shipment search returned no JSON: {err}") from err
 
         _LOGGER.debug("DHL search response: %s", payload)
         return (payload or {}).get("sendungen", []) or []

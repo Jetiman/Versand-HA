@@ -397,6 +397,24 @@ class _BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
     async def _poll(self) -> dict[str, dict]:
         raise NotImplementedError
 
+    def _transient(self, msg: str, err: BaseException) -> dict[str, dict]:
+        """Keep serving the last known shipments through a temporary problem.
+
+        Raising UpdateFailed would flip every sensor of the entry to
+        ``unavailable`` until the next successful poll, and cards then drop
+        the parcels entirely. Only a first poll without anything to show
+        still fails.
+        """
+        if self.data:
+            self._served_stale = True
+            _LOGGER.warning(
+                "Paketverfolgung: %s, verwende zuletzt bekannte Sendungen: %s",
+                msg,
+                err,
+            )
+            return self.data
+        raise UpdateFailed(f"{msg}: {err}") from err
+
     @property
     def next_poll(self) -> datetime | None:
         if self.last_poll is None or self.update_interval is None:
@@ -478,7 +496,7 @@ class _BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                     continue
                 self._push_notification(targets, "detected", item, None)
                 continue
-            if not notify_status_change:
+            if not notify_status_change or prev.get("seen_before"):
                 continue
             changed = _stable_status(status) != _stable_status(
                 prev.get("status")
@@ -758,6 +776,8 @@ class TrackingNumbersDataUpdateCoordinator(_BaseCoordinator):
         self._numbers_saved: dict | None = None
         self._archived_items: dict[str, dict] = {}
         self._archived_checked: dict[str, str] = {}
+        # Numbers whose lookup failed (not: "unknown there") in this poll.
+        self._failed_lookups: set[str] = set()
 
     def _config(self, key, default=None):
         return self.entry.options.get(key, self.entry.data.get(key, default))
@@ -766,6 +786,7 @@ class TrackingNumbersDataUpdateCoordinator(_BaseCoordinator):
         self._mark_polled()
         await self._load_archive()
         await self._load_numbers_state()
+        self._failed_lookups.clear()
         numbers = [
             str(n).strip()
             for n in self._config(CONF_TRACKING_NUMBERS, [])
@@ -887,6 +908,15 @@ class TrackingNumbersDataUpdateCoordinator(_BaseCoordinator):
                         carrier = previous.get("carrier", carrier)
                 else:
                     item = _placeholder(number, carrier)
+                    # Recognised before the restart, only the first lookup
+                    # failed: its first data afterwards is no news.
+                    item["seen_before"] = bool(
+                        previous and previous.get("seen_before")
+                    ) or (
+                        self.data is None
+                        and known in CARRIERS
+                        and number in self._failed_lookups
+                    )
 
             item["carrier"] = carrier
             item["forced"] = forced
@@ -1126,6 +1156,7 @@ class TrackingNumbersDataUpdateCoordinator(_BaseCoordinator):
             # A carrier being briefly unreachable shouldn't blank every
             # sensor - keep the last data by not raising UpdateFailed.
             _LOGGER.warning("DHL lookup failed: %s", err)
+            self._failed_lookups.update(candidates)
             return {}
         return {s["id"]: s for s in shipments if s.get("id")}
 
@@ -1136,6 +1167,7 @@ class TrackingNumbersDataUpdateCoordinator(_BaseCoordinator):
             return await self.dpd.fetch(number, postcode)
         except DpdTrackingApiError as err:
             _LOGGER.warning("DPD lookup for %s failed: %s", number, err)
+            self._failed_lookups.add(number)
             return None
 
     async def _hermes_lookup(self, number: str) -> dict | None:
@@ -1143,6 +1175,7 @@ class TrackingNumbersDataUpdateCoordinator(_BaseCoordinator):
             return await self.hermes.fetch(number)
         except HermesTrackingApiError as err:
             _LOGGER.warning("Hermes lookup for %s failed: %s", number, err)
+            self._failed_lookups.add(number)
             return None
 
 
@@ -1268,22 +1301,6 @@ class DpdAccountDataUpdateCoordinator(_BaseCoordinator):
         self._notify_changes(result)
         _LOGGER.debug("Paketverfolgung (DPD): %d parcel(s) fetched", len(result))
         return result
-
-    def _transient(self, msg: str, err: BaseException) -> dict[str, dict]:
-        """Keep serving the last known parcels through a temporary problem.
-
-        Raising UpdateFailed would flip every DPD sensor to ``unavailable``;
-        only a first poll without anything to show still fails.
-        """
-        if self.data:
-            self._served_stale = True
-            _LOGGER.warning(
-                "Paketverfolgung: %s, verwende zuletzt bekannte DPD-Sendungen: %s",
-                msg,
-                err,
-            )
-            return self.data
-        raise UpdateFailed(f"{msg}: {err}") from err
 
 
 # Backwards-compatible aliases (old names used elsewhere / in the wild).

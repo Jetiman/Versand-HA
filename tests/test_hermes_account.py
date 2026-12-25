@@ -12,6 +12,8 @@ import pytest
 from aiohttp import ClientSession, CookieJar, web
 from aiohttp.test_utils import TestServer
 
+import ha_stubs
+
 PKG_DIR = Path(__file__).resolve().parents[1] / "custom_components" / "paketverfolgung"
 PKG = "pv_under_test"
 
@@ -199,27 +201,7 @@ def test_status_groups():
 
 def _coordinator_module():
     """Load hermes_coordinator with Home Assistant stubbed out."""
-    def mod(name, **attrs):
-        m = types.ModuleType(name); m.__dict__.update(attrs)
-        sys.modules[name] = m
-        return m
-
-    class Dummy:
-        def __init__(self, *a, **k): pass
-
-    for n in ("homeassistant", "homeassistant.config_entries", "homeassistant.core",
-              "homeassistant.exceptions", "homeassistant.helpers",
-              "homeassistant.helpers.aiohttp_client",
-              "homeassistant.helpers.update_coordinator"):
-        mod(n)
-    sys.modules["homeassistant.config_entries"].ConfigEntry = Dummy
-    sys.modules["homeassistant.core"].HomeAssistant = Dummy
-    sys.modules["homeassistant.exceptions"].ConfigEntryAuthFailed = Exception
-    h = sys.modules["homeassistant.helpers.aiohttp_client"]
-    h.async_create_clientsession = h.async_get_clientsession = lambda *a, **k: None
-    sys.modules["homeassistant.helpers.update_coordinator"].UpdateFailed = Exception
-    mod(f"{PKG}.coordinator", _BaseCoordinator=Dummy)
-    importlib.import_module(f"{PKG}.hermes_tracking_api")
+    ha_stubs.install()
     return importlib.import_module(f"{PKG}.hermes_coordinator")
 
 
@@ -289,7 +271,7 @@ def test_transient_error_keeps_last_data():
     coord._fetch_entries = boom
     try:
         asyncio.run(coord._poll())
-    except Exception as err:  # UpdateFailed is stubbed as Exception
+    except ha_stubs.UpdateFailed as err:
         assert "Hermes" in str(err)
     else:
         raise AssertionError("expected failure without previous data")
@@ -314,57 +296,48 @@ class _FakeClient:
         return outcome
 
 
-def _real_fetch_coordinator(hc, monkeypatch, client, data, logged_in=False):
+def _real_fetch_coordinator(hc, client, data, logged_in=False):
     """A coordinator running the real _poll/_fetch_entries/_login against a
-    fake client; the HA exceptions are distinct classes so a swallowed auth
-    failure cannot hide behind the shared stub."""
-    class AuthFailed(Exception):
-        pass
-
-    class UpdateFailed(Exception):
-        pass
-
-    monkeypatch.setattr(hc, "ConfigEntryAuthFailed", AuthFailed)
-    monkeypatch.setattr(hc, "UpdateFailed", UpdateFailed)
+    fake client."""
     coord = _bare_coordinator(hc, data)
     coord._logged_in = logged_in
     coord.client = client
     coord.entry = types.SimpleNamespace(
         data={hc.CONF_HERMES_USERNAME: "u", hc.CONF_HERMES_PASSWORD: "p"}
     )
-    return coord, AuthFailed, UpdateFailed
+    return coord, ha_stubs.AuthFailed, ha_stubs.UpdateFailed
 
 
-def test_wrong_password_is_not_swallowed(monkeypatch):
+def test_wrong_password_is_not_swallowed():
     hc = _coordinator_module()
     client = _FakeClient([account.HermesAuthError("bad password")], [])
     coord, AuthFailed, _ = _real_fetch_coordinator(
-        hc, monkeypatch, client, {"H1": {"id": "H1"}}
+        hc, client, {"H1": {"id": "H1"}}
     )
     with pytest.raises(AuthFailed):  # known data must not mask it
         asyncio.run(coord._poll())
 
 
-def test_expired_session_still_fails_after_relogin(monkeypatch):
+def test_expired_session_still_fails_after_relogin():
     hc = _coordinator_module()
     err = account.HermesAuthError("expired")
     client = _FakeClient([None, None], [err, err])
     coord, AuthFailed, _ = _real_fetch_coordinator(
-        hc, monkeypatch, client, {"H1": {"id": "H1"}}, logged_in=True
+        hc, client, {"H1": {"id": "H1"}}, logged_in=True
     )
     with pytest.raises(AuthFailed):
         asyncio.run(coord._poll())
     assert client.login_calls == 1  # one re-login, then give up
 
 
-def test_network_error_during_login_keeps_last_data(monkeypatch):
+def test_network_error_during_login_keeps_last_data():
     hc = _coordinator_module()
     known = {"H1": {"id": "H1"}}
     client = _FakeClient([account.HermesAccountError("dns")], [])
-    coord, _, _ = _real_fetch_coordinator(hc, monkeypatch, client, known)
+    coord, _, _ = _real_fetch_coordinator(hc, client, known)
     assert asyncio.run(coord._poll()) is known
 
     client = _FakeClient([account.HermesAccountError("dns")], [])
-    coord, _, UpdateFailed = _real_fetch_coordinator(hc, monkeypatch, client, None)
+    coord, _, UpdateFailed = _real_fetch_coordinator(hc, client, None)
     with pytest.raises(UpdateFailed):
         asyncio.run(coord._poll())

@@ -16,7 +16,6 @@ from homeassistant.helpers.aiohttp_client import (
     async_create_clientsession,
     async_get_clientsession,
 )
-from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import (
     CARRIER_HERMES,
@@ -111,25 +110,6 @@ class HermesAccountDataUpdateCoordinator(_BaseCoordinator):
                 return await self.client.fetch_shipments()
             except HermesAuthError as err:
                 raise ConfigEntryAuthFailed(str(err)) from err
-
-    def _transient(self, msg: str, err: BaseException) -> dict[str, dict]:
-        """Survive a transient Hermes/network hiccup.
-
-        Raising UpdateFailed would flip every Hermes sensor to ``unavailable``
-        until the next successful poll, and the cards then drop the parcels
-        entirely (a DNS blip made a parcel waiting at the PaketShop vanish).
-        With data from an earlier poll we keep serving it instead; only the
-        very first poll, without anything to show, still fails.
-        """
-        if self.data:
-            self._served_stale = True
-            _LOGGER.warning(
-                "Paketverfolgung: %s, verwende zuletzt bekannte Hermes-Sendungen: %s",
-                msg,
-                err,
-            )
-            return self.data
-        raise UpdateFailed(f"{msg}: {err}") from err
 
     async def _login(self) -> None:
         try:

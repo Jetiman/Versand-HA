@@ -99,6 +99,8 @@ def test_item_id_identifies_a_package_without_shipment_id():
 
 
 class _Response:
+    status = 200
+
     def __init__(self, html, url):
         self._html, self.url = html, url
 
