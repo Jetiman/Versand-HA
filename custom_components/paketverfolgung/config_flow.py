@@ -33,6 +33,7 @@ from .const import (
     CONF_DHL_SESSION,
     CONF_HERMES_PASSWORD,
     CONF_HERMES_USERNAME,
+    CONF_MANUAL_ARCHIVE,
     CONF_NAMES,
     CONF_DPD_PASSWORD,
     CONF_DPD_USERNAME,
@@ -697,10 +698,13 @@ class PaketverfolgungOptionsFlow(OptionsFlow):
                 }
 
             self._pending = {
+                # keep what is set elsewhere (notifications, archive switch)
+                **self._entry.options,
                 CONF_TRACKING_NUMBERS: numbers,
                 CONF_CARRIER_OVERRIDES: _kept(CONF_CARRIER_OVERRIDES),
                 CONF_NAMES: _kept(CONF_NAMES),
                 CONF_DIRECTION_OVERRIDES: _kept(CONF_DIRECTION_OVERRIDES),
+                CONF_MANUAL_ARCHIVE: _kept(CONF_MANUAL_ARCHIVE),
                 CONF_DEFAULT_POSTCODE: (
                     user_input.get(CONF_DEFAULT_POSTCODE) or ""
                 ).strip(),

@@ -80,6 +80,15 @@ PLATFORMS = ["sensor", "button"]
 
 _STATIC_PATH_KEY = "_static_path_registered"
 
+_NOTIFY_OPTIONS = (
+    CONF_NOTIFY_ENABLED,
+    CONF_NOTIFY_TARGETS,
+    CONF_NOTIFY_ON_NEW,
+    CONF_NOTIFY_ON_STATUS_CHANGE,
+    CONF_NOTIFY_OUT_FOR_DELIVERY_ONLY,
+    CONF_NOTIFY_SHORT_NAME,
+)
+
 
 async def _async_register_panel(hass: HomeAssistant) -> None:
     """Register (or refresh) the Paketverfolgung sidebar panel.
@@ -171,8 +180,26 @@ _SET_NOTIFICATIONS_SCHEMA = vol.Schema(
 )
 
 
+def _adopt_notifications(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Give an entry without notification settings those of the others.
+
+    The settings are global but stored per entry, so one that was added after
+    they were made (or lost them) would silently never notify.
+    """
+    if CONF_NOTIFY_ENABLED in entry.options:
+        return
+    for other in hass.config_entries.async_entries(DOMAIN):
+        if CONF_NOTIFY_ENABLED in other.options:
+            adopted = {k: other.options[k] for k in _NOTIFY_OPTIONS if k in other.options}
+            hass.config_entries.async_update_entry(
+                entry, options={**entry.options, **adopted}
+            )
+            return
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up the Paketverfolgung integration."""
+    _adopt_notifications(hass, entry)
     minutes = entry.options.get(
         CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL_MINUTES
     )
@@ -678,15 +705,7 @@ def _reload_relevant(entry: ConfigEntry) -> str:
     reload the integration.
     """
     skip_data = (CONF_DHL_SESSION, CONF_AMAZON_COOKIES, CONF_PICNIC_TOKEN)
-    skip_options = (
-        CONF_NOTIFY_ENABLED,
-        CONF_NOTIFY_TARGETS,
-        CONF_NOTIFY_ON_NEW,
-        CONF_NOTIFY_ON_STATUS_CHANGE,
-        CONF_NOTIFY_OUT_FOR_DELIVERY_ONLY,
-        CONF_NOTIFY_SHORT_NAME,
-        CONF_KEEP_VANISHED,
-    )
+    skip_options = (*_NOTIFY_OPTIONS, CONF_KEEP_VANISHED)
     data = {k: v for k, v in entry.data.items() if k not in skip_data}
     options = {k: v for k, v in entry.options.items() if k not in skip_options}
     return repr(sorted(data.items())) + "|" + repr(sorted(options.items()))
