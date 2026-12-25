@@ -12,6 +12,7 @@ from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.loader import async_get_integration
 
 from .amazon_coordinator import AmazonAccountDataUpdateCoordinator
 from .hermes_coordinator import HermesAccountDataUpdateCoordinator
@@ -49,7 +50,6 @@ from .const import (
     PANEL_STATIC_URL,
     PANEL_TITLE,
     PANEL_URL_PATH,
-    PANEL_VERSION,
     PROVIDER_AMAZON,
     PROVIDER_DHL_ACCOUNT,
     PROVIDER_DPD,
@@ -96,9 +96,11 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
     Serves the buildless web component straight from the integration's
     `frontend/` folder. The static path can only be registered once per HA
     run, but the panel itself is re-registered on every setup so an
-    integration *reload* is enough to pick up a bumped PANEL_VERSION
-    (i.e. new panel JS) - no full restart needed.
+    integration *reload* is enough to pick up a new version (i.e. new panel
+    JS) - no full restart needed. The version in the URL busts the browser
+    cache.
     """
+    version = (await async_get_integration(hass, DOMAIN)).version
     if not hass.data[DOMAIN].get(_STATIC_PATH_KEY):
         hass.data[DOMAIN][_STATIC_PATH_KEY] = True
         frontend_dir = Path(__file__).parent / "frontend"
@@ -119,7 +121,7 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
             frontend_url_path=PANEL_URL_PATH,
             webcomponent_name="paketverfolgung-panel",
             module_url=(
-                f"{PANEL_STATIC_URL}/paketverfolgung-panel.js?v={PANEL_VERSION}"
+                f"{PANEL_STATIC_URL}/paketverfolgung-panel.js?v={version}"
             ),
             sidebar_title=PANEL_TITLE,
             sidebar_icon=PANEL_ICON,

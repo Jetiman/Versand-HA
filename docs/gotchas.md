@@ -8,6 +8,20 @@
 ## Benachrichtigungen
 - **Wanderndes Lieferfenster:** Während der Zustellung verschiebt Amazon das Zeitfenster („heute 15:15 - 17:15“ → „15:30 - 17:30“ → zurück) mehrmals um eine Viertelstunde. `_stable_status` in `coordinator.py` ersetzt die Uhrzeiten beim Vergleich durch einen Platzhalter (Tag bleibt drin), sonst kommt bei jeder Verschiebung eine Nachricht je Paket.
 
+- **Erster Abruf nach dem Neustart schlägt fehl:** Die Sendung steht dann ohne Daten da, und die ersten echten Daten sähen wie eine Statusänderung aus. War der Zusteller schon bekannt, merkt sich der Platzhalter das in `seen_before`, und es gibt keine Nachricht.
+- **Einstellungen liegen je Eintrag:** Bedient werden sie als eine gemeinsame Einstellung, gespeichert sind sie in den Optionen jedes Eintrags. Ein neuer Eintrag übernimmt sie beim Einrichten (`_adopt_notifications` in `__init__.py`).
+
+## Einstellungen und Speicher
+- **Optionsdialog ersetzt alle Optionen:** Was `async_create_entry` nicht mitbekommt, ist gelöscht, auch Benachrichtigungen und Archiv-Markierungen. Deshalb immer mit `**self._entry.options` beginnen.
+- **Verzögertes Speichern und Neuladen:** `Store.async_delay_save` schreibt erst nach 30 Sekunden. Wird der Eintrag vorher neu geladen (z. B. nach dem Umbenennen einer Sendung), liest er die alte Datei. Löschungen deshalb sofort mit `async_save` schreiben.
+
+## Version und Oberfläche
+- **Version nur in `manifest.json`:** Ein Release ändert nur diese Datei. Anzeige und Cache-Kennung der Oberfläche (`?v=…`) lesen sie von dort; eine zweite Angabe im Code veraltet, und Browser zeigen die alte Oberfläche weiter.
+- **Neu zeichnen löscht Eingaben:** `_render` im Panel ersetzt den ganzen Inhalt und damit auch einen gerade getippten Namen. Was sich jede Minute ändert (Position des Lieferwagens), wird deshalb einzeln ersetzt (`_updateVehicle`). Alles andere, was die Ansicht zeigt, gehört in die Signatur `sig`.
+
+## Hermes
+- **Liste und Sendungsverlauf laufen auseinander:** Die Kontoliste meldet „Zugestellt“, während die öffentliche Verfolgung noch „In Zustellung“ zeigt. Der Verlauf wird deshalb weiter abgefragt, bis auch er die Zustellung kennt (höchstens bis zum Archiv); bis dahin gilt der Text der Liste.
+
 ## Amazon
 - **Stoppzahl fällt kurz weg:** Amazon meldet auf den letzten Metern mal „Du bist der nächste Halt“, eine Minute später nur „In Zustellung“ ohne Stoppzahl, obwohl das Paket noch nicht zugestellt ist. Was dabei steuert (1-Minuten-Abfrage, Position des Lieferwagens), darf deshalb nicht allein an der aktuellen Stoppzahl hängen: `update_final_stretch` in `amazon_coordinator.py` hält eine Sendung bis zur Zustellung (höchstens 2 Stunden ohne neue Stoppzahl) auf dem letzten Stück.
 - **Wechselnde Schreibweise der Zustellzusage:** „Ankunft Donnerstag“ und „Zustellung: Donnerstag“ wechseln sich zwischen zwei Abrufen ab. `_compose_status` in `amazon_api.py` vereinheitlicht das, sonst löst jeder Wechsel eine Benachrichtigung aus.

@@ -18,6 +18,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.loader import async_get_loaded_integration
 from homeassistant.util import dt as dt_util, slugify
 
 from .amazon_coordinator import AmazonAccountDataUpdateCoordinator
@@ -38,8 +39,6 @@ from .const import (
     DOMAIN,
     GROUP_ICONS,
     GROUP_OUT_FOR_DELIVERY,
-    INTEGRATION_COMMIT,
-    INTEGRATION_VERSION,
     PROVIDER_NUMBERS,
     SIGNAL_COORDINATOR_UPDATED,
 )
@@ -531,8 +530,9 @@ class CombinedOutForDeliveryTodaySensor(_AllCoordinatorsSensor):
             ),
             "notify_short_name": bool(opts.get(CONF_NOTIFY_SHORT_NAME)),
             "keep_vanished": bool(opts.get(CONF_KEEP_VANISHED)),
-            "integration_version": INTEGRATION_VERSION,
-            "integration_commit": INTEGRATION_COMMIT,
+            "integration_version": str(
+                async_get_loaded_integration(self.hass, DOMAIN).version
+            ),
         }
 
 

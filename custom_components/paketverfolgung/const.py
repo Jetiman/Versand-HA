@@ -139,21 +139,11 @@ CARRIER_AUTO = "auto"  # override value meaning "go back to auto-detect"
 
 CARRIERS = (CARRIER_DHL, CARRIER_DPD, CARRIER_HERMES, CARRIER_UPS)
 
-# Shown in the panel's settings footer so a build (esp. a beta) is
-# identifiable at a glance. INTEGRATION_VERSION carries the full label
-# incl. any beta suffix; INTEGRATION_COMMIT is stamped by the release
-# commit (see the release flow) - "0000000" on an unreleased working tree.
-INTEGRATION_VERSION = "1.18.6"
-INTEGRATION_COMMIT = "08427a6"
-
 # Custom sidebar panel (buildless web component served from ./frontend).
 PANEL_URL_PATH = "paketverfolgung"
 PANEL_STATIC_URL = "/paketverfolgung_static"
 PANEL_TITLE = "Paketverfolgung"
 PANEL_ICON = "mdi:package-variant-closed"
-# Query-param on the panel .js URL - busts the browser cache. Tied to the
-# build label so every release (betas included) reloads the panel.
-PANEL_VERSION = INTEGRATION_VERSION
 
 CONF_PROVIDER = "provider"
 # Historic value "dhl" kept for config-entry stability: this provider is

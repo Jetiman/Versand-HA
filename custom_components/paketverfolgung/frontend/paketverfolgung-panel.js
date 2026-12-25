@@ -201,10 +201,8 @@ class PaketverfolgungPanel extends HTMLElement {
   _buildInfo() {
     const a = (this._combinedSensor() || {}).attributes || {};
     const ver = a.integration_version || "";
-    const commit = a.integration_commit || "";
     if (!ver) return "";
-    const tail = commit && commit !== "0000000" ? " · " + commit : "";
-    return `<div class="pv-version">Paketverfolgung ${esc(ver + tail)}</div>`;
+    return `<div class="pv-version">Paketverfolgung ${esc(ver)}</div>`;
   }
 
   _notifyConfig() {
@@ -346,9 +344,17 @@ class PaketverfolgungPanel extends HTMLElement {
         s.changed,
         s.events.length,
         s.archived,
+        s.stops_away,
+        s.direction,
+        s.forced_direction,
+        s.delivery_from,
+        s.delivery_to,
       ]),
     });
-    if (!force && sig === this._sig) return;
+    if (!force && sig === this._sig) {
+      if (entityId) this._updateVehicle(shipments.find((s) => s.entity_id === entityId));
+      return;
+    }
     this._sig = sig;
 
     const body = entityId
@@ -369,6 +375,31 @@ class PaketverfolgungPanel extends HTMLElement {
     const input = this.querySelector('input[name="tracking"]');
     if (input && this._draftTracking) input.value = this._draftTracking;
     if (this._notifyFilter) this._applyNotifyFilter();
+  }
+
+  // The van position moves every minute. Only its line is replaced then: a
+  // full render would wipe a name that is just being typed.
+  _updateVehicle(s) {
+    const el = this.querySelector("[data-vehicle]");
+    if (!el || !s) return;
+    const html = this._vehicleHtml(s);
+    if (html !== this._vehicleShown) {
+      this._vehicleShown = html;
+      el.innerHTML = html;
+    }
+  }
+
+  _vehicleHtml(s) {
+    const lat = s.vehicle ? Number(s.vehicle.latitude) : NaN;
+    const lon = s.vehicle ? Number(s.vehicle.longitude) : NaN;
+    if (s.delivered || !Number.isFinite(lat) || !Number.isFinite(lon)) return "";
+    const at = s.vehicle.position_at || s.vehicle.fetched_at;
+    const map =
+      `https://www.openstreetmap.org/?mlat=${lat.toFixed(5)}&mlon=${lon.toFixed(5)}` +
+      `#map=16/${lat.toFixed(5)}/${lon.toFixed(5)}`;
+    return `<div class="pv-note">Position des Lieferwagens${
+      at ? ` (${esc(fmtRelative(at))})` : ""
+    }: <a href="${map}" target="_blank" rel="noopener noreferrer">auf der Karte zeigen</a></div>`;
   }
 
   _listHtml(allShipments) {
@@ -657,18 +688,7 @@ class PaketverfolgungPanel extends HTMLElement {
         </li>`;
     }
 
-    let vehicleNote = "";
-    const lat = s.vehicle ? Number(s.vehicle.latitude) : NaN;
-    const lon = s.vehicle ? Number(s.vehicle.longitude) : NaN;
-    if (!s.delivered && Number.isFinite(lat) && Number.isFinite(lon)) {
-      const at = s.vehicle.position_at || s.vehicle.fetched_at;
-      const map =
-        `https://www.openstreetmap.org/?mlat=${lat.toFixed(5)}&mlon=${lon.toFixed(5)}` +
-        `#map=16/${lat.toFixed(5)}/${lon.toFixed(5)}`;
-      vehicleNote = `<div class="pv-note">Position des Lieferwagens${
-        at ? ` (${esc(fmtRelative(at))})` : ""
-      }: <a href="${map}" target="_blank" rel="noopener noreferrer">auf der Karte zeigen</a></div>`;
-    }
+    this._vehicleShown = this._vehicleHtml(s);
 
     let note = "";
     if (s.protected) {
@@ -796,7 +816,7 @@ class PaketverfolgungPanel extends HTMLElement {
 
       <div class="pv-meta">${meta}</div>
 
-      ${vehicleNote}
+      <div data-vehicle>${this._vehicleShown}</div>
       ${note}
       ${
         timeline
