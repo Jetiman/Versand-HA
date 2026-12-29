@@ -100,3 +100,13 @@ async def test_removing_entries_cleans_up(hass, hass_storage, carriers, add_entr
     await hass.async_block_till_done()
     assert files(hermes) == []
     assert PANEL_URL_PATH not in hass.data[frontend.DATA_PANELS]
+
+
+async def test_summary_counts_an_entry_as_soon_as_it_is_set_up(hass, carriers, add_entry):
+    await add_entry(NUMBERS)  # owns the summary sensor
+    carriers.hermes = [{**LISTED, "status": "In Zustellung", "group": "out_for_delivery"}]
+    await add_entry(HERMES)
+
+    summary = hass.states.get("sensor.in_zustellung")
+    assert summary.state == "1"
+    assert summary.attributes["carriers"] == "HERMES"

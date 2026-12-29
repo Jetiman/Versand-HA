@@ -15,6 +15,7 @@
 - **Optionsdialog ersetzt alle Optionen:** Was `async_create_entry` nicht mitbekommt, ist gelöscht, auch Benachrichtigungen und Archiv-Markierungen. Deshalb immer mit `**self._entry.options` beginnen.
 - **Neuanmeldung lädt genau einmal neu:** `_finish_reauth` in `config_flow.py` speichert und lädt den Eintrag neu. Was dort gespeichert wird, muss in `_reload_relevant` (`__init__.py`) ausgenommen sein, sonst lädt der Update-Listener ein zweites Mal und meldet sich doppelt an (bei DPD droht dann ein CAPTCHA).
 - **Verzögertes Speichern und Neuladen:** `Store.async_delay_save` schreibt erst nach 30 Sekunden. Wird der Eintrag vorher neu geladen (z. B. nach dem Umbenennen einer Sendung), liest er die alte Datei. Löschungen deshalb sofort mit `async_save` schreiben.
+- **Sammelsensor direkt nach dem Start:** Der erste Abruf meldet `SIGNAL_COORDINATOR_UPDATED`, bevor der Eintrag in `hass.data` steht. „In Zustellung“ zählte den zuletzt geladenen Anbieter deshalb bis zum nächsten Abruf nicht mit. `async_setup_entry` sendet das Signal nach dem Eintragen noch einmal.
 
 ## Version und Oberfläche
 - **Version nur in `manifest.json`:** Ein Release ändert nur diese Datei. Anzeige und Cache-Kennung der Oberfläche (`?v=…`) lesen sie von dort; eine zweite Angabe im Code veraltet, und Browser zeigen die alte Oberfläche weiter.
